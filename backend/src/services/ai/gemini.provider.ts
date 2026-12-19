@@ -164,7 +164,7 @@ ${fmtEntries(input.entries)}`;
       .map((i) => (i.confidence === 'thin' && !i.thinEvidenceNote?.trim() ? { ...i, thinEvidenceNote: 'Evidence for this is limited; more records would be needed to be sure.' } : i));
   }
 
-  /** reasoning calls fall back to AI_MODEL once on 429; every call gets a 40s timeout and one retry on 503 / bad JSON. */
+  /** reasoning calls fall back to AI_MODEL once on 429; every call gets a 90s timeout and one retry on 503 / bad JSON. */
   private async generate<S extends z.ZodTypeAny>(kind: 'reasoning' | 'fast', prompt: string, responseSchema: Schema, zodSchema: S): Promise<z.infer<S>> {
     const primary = kind === 'reasoning' ? (env.AI_REASONING_MODEL ?? env.AI_MODEL) : env.AI_MODEL;
     try {

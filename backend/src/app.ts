@@ -27,6 +27,8 @@ app.use((req, res, next) => {
   if (req.secure) res.setHeader('Strict-Transport-Security', 'max-age=15552000'); // only when the request arrived over HTTPS (via the proxy)
   next();
 });
+// API responses can contain private notes: never let a browser or shared cache store them.
+app.use('/api', (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
 app.use(express.json({ limit: '2mb' }));
 
 app.get('/api/health', (_req, res) => {

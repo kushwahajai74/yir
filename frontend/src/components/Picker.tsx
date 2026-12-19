@@ -71,7 +71,7 @@ export default function Picker({ onOpen, onHome }: { onOpen: (id: string) => voi
                     <label key={m} className="flex items-center gap-2"><input type="radio" name="mode" checked={f.mode === m} onChange={() => setF({ ...f, mode: m })} />{m === 'personal' ? 'Just me' : 'A team of 2–3'}</label>
                   ))}
                 </div>
-                <Field label="Your name"><input required className={inputCls} value={f.member} onChange={(e) => setF({ ...f, member: e.target.value })} /></Field>
+                <Field label="Your name"><input required autoComplete="name" className={inputCls} value={f.member} onChange={(e) => setF({ ...f, member: e.target.value })} /></Field>
                 <Field label="Role (optional)"><input className={inputCls} value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })} /></Field>
                 <Field label="Access PIN (4–12 characters)"><input required minLength={4} maxLength={12} type="password" autoComplete="off" className={inputCls} value={f.pin} onChange={(e) => setF({ ...f, pin: e.target.value })} /></Field>
                 <Button type="submit" busy={busy === 'create'}>Create workspace</Button>

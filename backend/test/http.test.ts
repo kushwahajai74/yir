@@ -30,6 +30,7 @@ describe('API over HTTP', () => {
       const h = (await fetch(`${base}${p}`)).headers;
       assert.match(h.get('content-security-policy') ?? '', /default-src 'self'.*script-src 'self'.*frame-ancestors 'none'.*object-src 'none'/, p);
       assert.equal(h.get('x-frame-options'), 'DENY', p);
+      if (p.startsWith('/api')) assert.equal(h.get('cache-control'), 'no-store', p);
       assert.equal(h.get('x-content-type-options'), 'nosniff', p);
       assert.equal(h.get('referrer-policy'), 'no-referrer', p);
       assert.ok(h.get('permissions-policy'), p);

@@ -213,7 +213,7 @@ function AddMember({ wsId, onClose, onAdded }: { wsId: string; onClose: () => vo
   return (
     <Modal title="Add an employee" onClose={onClose}>
       <form onSubmit={submit} className="space-y-3">
-        <Field label="Name"><input required className={inputCls} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+        <Field label="Name"><input required autoComplete="name" className={inputCls} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
         <Field label="Role (optional)"><input className={inputCls} value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })} /></Field>
         <Field label="Access PIN (4–12 characters)"><input required minLength={4} maxLength={12} type="password" autoComplete="off" className={inputCls} value={f.pin} onChange={(e) => setF({ ...f, pin: e.target.value })} /></Field>
         {err && <p role="alert" className="text-sm font-semibold text-alert">{err}</p>}

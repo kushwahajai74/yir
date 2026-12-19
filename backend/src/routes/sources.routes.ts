@@ -2,10 +2,10 @@ import { Router } from 'express';
 import multer from 'multer';
 import path from 'node:path';
 import { z } from 'zod';
-import { db } from '../db/sqlite.js';
+import { db, stmt } from '../db/sqlite.js';
 import { createSource, type SourceType } from '../ingest.js';
 import type { Format } from '../parsers/index.js';
-import { verifyPin } from '../pin.js';
+import { verifyPinCached } from '../pin.js';
 import { assertPinNotLocked, clearPinFailures, recordPinFailure } from '../rateLimit.js';
 import { HttpError, requireMemberPin } from './workspaces.routes.js';
 
@@ -69,7 +69,7 @@ sourcesRouter.post(
       isPrivate: body.isPrivate,
       shareWithTeam: body.shareWithTeam,
     });
-    const source = db.prepare('SELECT * FROM sources WHERE id = ?').get(sourceId);
+    const source = stmt('SELECT * FROM sources WHERE id = ?').get(sourceId);
     res.status(201).json({ source, entryCount });
   },
 );
@@ -92,19 +92,19 @@ sourcesRouter.patch('/workspaces/:wsId/members/:memberId/privacy', (req, res) =>
 
   db.transaction(() => {
     if (b.targetType === 'source') {
-      const s = db.prepare('SELECT * FROM sources WHERE id = ? AND member_id = ?').get(b.targetId, memberId) as Flags | undefined;
+      const s = stmt('SELECT * FROM sources WHERE id = ? AND member_id = ?').get(b.targetId, memberId) as Flags | undefined;
       if (!s) throw new HttpError(404, 'Source not found');
       const wasPrivate = !!s.is_private;
       const priv = b.isPrivate ?? wasPrivate;
       const share = priv ? 0 : (b.shareWithTeam ?? !!s.share_with_team) ? 1 : 0;
-      db.prepare('UPDATE sources SET is_private = ?, share_with_team = ? WHERE id = ?').run(priv ? 1 : 0, share, b.targetId);
+      stmt('UPDATE sources SET is_private = ?, share_with_team = ? WHERE id = ?').run(priv ? 1 : 0, share, b.targetId);
       if (priv) {
-        db.prepare('UPDATE source_entries SET is_private = 1, share_with_team = 0 WHERE source_id = ?').run(b.targetId);
+        stmt('UPDATE source_entries SET is_private = 1, share_with_team = 0 WHERE source_id = ?').run(b.targetId);
       } else if (wasPrivate) {
         // un-private: entries follow the source; share stays whatever the source says (0 unless explicitly shared)
-        db.prepare('UPDATE source_entries SET is_private = 0, share_with_team = ? WHERE source_id = ?').run(share, b.targetId);
+        stmt('UPDATE source_entries SET is_private = 0, share_with_team = ? WHERE source_id = ?').run(share, b.targetId);
       } else {
-        db.prepare('UPDATE source_entries SET share_with_team = ? WHERE source_id = ? AND is_private = 0').run(share, b.targetId);
+        stmt('UPDATE source_entries SET share_with_team = ? WHERE source_id = ? AND is_private = 0').run(share, b.targetId);
       }
     } else if (b.targetType === 'entry') {
       const e = db
@@ -116,7 +116,7 @@ sourcesRouter.patch('/workspaces/:wsId/members/:memberId/privacy', (req, res) =>
       const priv = b.isPrivate ?? !!e.is_private;
       if (!priv && e.source_private) throw new HttpError(400, 'Entry belongs to a private source; un-private the source first');
       const share = priv ? 0 : (b.shareWithTeam ?? !!e.share_with_team) ? 1 : 0;
-      db.prepare('UPDATE source_entries SET is_private = ?, share_with_team = ? WHERE id = ?').run(priv ? 1 : 0, share, b.targetId);
+      stmt('UPDATE source_entries SET is_private = ?, share_with_team = ? WHERE id = ?').run(priv ? 1 : 0, share, b.targetId);
     } else {
       if (b.isPrivate === undefined) throw new HttpError(400, 'Insights only support isPrivate');
       const r = db
@@ -147,7 +147,7 @@ sourcesRouter.get('/workspaces/:wsId/entries/:refCode', (req, res) => {
   if (pin && restricted) {
     // the PIN only decides the outcome here, so this is the only place it can be guessed: count wrong tries like anywhere else
     assertPinNotLocked(req, row.member_id);
-    isOwner = verifyPin(pin, row.access_pin);
+    isOwner = verifyPinCached(row.member_id, pin, row.access_pin);
     if (isOwner) clearPinFailures(req, row.member_id);
     else recordPinFailure(req, row.member_id);
   }

@@ -14,6 +14,7 @@ services:
       PORT: "3000"
       DB_PATH: /data/app.db
       TRUST_PROXY: "1" # one proxy (Caddy) in front, so rate limits see the real visitor
+      NODE_OPTIONS: "--max-old-space-size=256" # keep the JS heap well under the 512 MB container cap
     volumes:
       - yir-data:/data
     # Caps so this app can never starve the other project on the same VPS.

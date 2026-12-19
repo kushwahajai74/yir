@@ -1,9 +1,9 @@
 import { Router, type Request } from 'express';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { db, isTeamVisible, parseInsight, teamSharedRefDates } from '../db/sqlite.js';
+import { db, isTeamVisible, parseInsight, teamSharedRefDates, stmt } from '../db/sqlite.js';
 import { HttpError } from '../http.js';
-import { hashPin, verifyPin } from '../pin.js';
+import { hashPin, verifyPinCached } from '../pin.js';
 import { assertPinNotLocked, clearPinFailures, rateLimit, recordPinFailure } from '../rateLimit.js';
 
 export { HttpError }; // other route files import it from here
@@ -42,7 +42,7 @@ export function requireMemberPin(req: Request, wsId: string, memberId: string): 
   const pin = req.header('x-member-pin');
   if (!pin) throw new HttpError(403, 'Invalid or missing x-member-pin'); // no guess made, nothing to count
   assertPinNotLocked(req, member.id); // too many wrong guesses: refuse even the right PIN for a while
-  if (!verifyPin(pin, member.access_pin)) {
+  if (!verifyPinCached(member.id, pin, member.access_pin)) {
     recordPinFailure(req, member.id);
     throw new HttpError(403, 'Invalid or missing x-member-pin');
   }
@@ -51,21 +51,21 @@ export function requireMemberPin(req: Request, wsId: string, memberId: string): 
 }
 
 function requireWorkspace(wsId: string) {
-  const ws = db.prepare('SELECT * FROM workspaces WHERE id = ?').get(wsId) as
+  const ws = stmt('SELECT * FROM workspaces WHERE id = ?').get(wsId) as
     | { id: string; name: string; mode: 'personal' | 'team'; created_at: string }
     | undefined;
   if (!ws) throw new HttpError(404, 'Workspace not found');
   return ws;
 }
 
-const insertMember = db.prepare(
+const insertMember = stmt(
   'INSERT INTO members (id, workspace_id, name, role_label, access_pin) VALUES (?, ?, ?, ?, ?)',
 );
 
 export const workspacesRouter = Router();
 
 workspacesRouter.get('/workspaces', (_req, res) => {
-  res.json(db.prepare('SELECT id, name, mode, created_at FROM workspaces ORDER BY created_at DESC').all());
+  res.json(stmt('SELECT id, name, mode, created_at FROM workspaces ORDER BY created_at DESC').all());
 });
 
 workspacesRouter.post('/workspaces', rateLimit('create'), (req, res) => {
@@ -73,7 +73,7 @@ workspacesRouter.post('/workspaces', rateLimit('create'), (req, res) => {
   const wsId = randomUUID();
   const memberId = randomUUID();
   db.transaction(() => {
-    db.prepare('INSERT INTO workspaces (id, name, mode) VALUES (?, ?, ?)').run(wsId, body.name, body.mode);
+    stmt('INSERT INTO workspaces (id, name, mode) VALUES (?, ?, ?)').run(wsId, body.name, body.mode);
     insertMember.run(memberId, wsId, body.member.name, body.member.roleLabel ?? null, hashPin(body.member.accessPin));
   })();
   res.status(201).json({ workspace: requireWorkspace(wsId), memberId });
@@ -82,14 +82,14 @@ workspacesRouter.post('/workspaces', rateLimit('create'), (req, res) => {
 workspacesRouter.post('/workspaces/:wsId/members', (req, res) => {
   const ws = requireWorkspace(req.params.wsId);
   if (ws.mode !== 'team') throw new HttpError(400, 'Personal workspaces have exactly one member');
-  const { count } = db.prepare('SELECT COUNT(*) AS count FROM members WHERE workspace_id = ?').get(ws.id) as {
+  const { count } = stmt('SELECT COUNT(*) AS count FROM members WHERE workspace_id = ?').get(ws.id) as {
     count: number;
   };
   if (count >= MAX_TEAM_MEMBERS) throw new HttpError(400, `Team workspaces are limited to ${MAX_TEAM_MEMBERS} members`);
   const body = memberInput.parse(req.body);
   const id = randomUUID();
   insertMember.run(id, ws.id, body.name, body.roleLabel ?? null, hashPin(body.accessPin));
-  res.status(201).json(publicMember(db.prepare('SELECT * FROM members WHERE id = ?').get(id) as MemberRow));
+  res.status(201).json(publicMember(stmt('SELECT * FROM members WHERE id = ?').get(id) as MemberRow));
 });
 
 // Overview: no PINs, no private data. Only counts, plus team-scope outputs.
@@ -124,12 +124,12 @@ workspacesRouter.get('/workspaces/:wsId/members/:memberId', (req, res) => {
   const member = requireMemberPin(req, wsId, memberId);
   res.json({
     member: publicMember(member),
-    sources: db.prepare('SELECT * FROM sources WHERE member_id = ? ORDER BY id').all(memberId),
-    entries: db.prepare('SELECT * FROM source_entries WHERE member_id = ? ORDER BY id').all(memberId),
+    sources: stmt('SELECT * FROM sources WHERE member_id = ? ORDER BY id').all(memberId),
+    entries: stmt('SELECT * FROM source_entries WHERE member_id = ? ORDER BY id').all(memberId),
     insights: db
       .prepare("SELECT * FROM insights WHERE member_id = ? AND scope = 'member' ORDER BY id")
       .all(memberId)
       .map((i) => parseInsight(i as { evidence_refs: string })),
-    artifacts: db.prepare("SELECT * FROM artifacts WHERE member_id = ? AND scope = 'member' ORDER BY id").all(memberId),
+    artifacts: stmt("SELECT * FROM artifacts WHERE member_id = ? AND scope = 'member' ORDER BY id").all(memberId),
   });
 });

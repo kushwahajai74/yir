@@ -1,7 +1,7 @@
 import { Router, type Request } from 'express';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { db, isTeamVisible, parseInsight, teamSharedRefs } from '../db/sqlite.js';
+import { db, isTeamVisible, parseInsight, teamSharedRefs, stmt } from '../db/sqlite.js';
 import { findLeaks, privateOnlyTerms } from '../privacy.js';
 import { rateLimit } from '../rateLimit.js';
 import { getAIProvider, type EntryInput, type InsightInput } from '../services/ai/index.js';
@@ -17,7 +17,7 @@ type Ctx = { wsId: string; scope: 'member' | 'team'; memberId: string | null; la
 /** Validates scope (+ PIN for member scope) and builds the label the AI and the story title use. */
 function resolve(req: Request, body: z.infer<typeof scopeInput>): Ctx {
   const wsId = req.params.wsId as string;
-  const ws = db.prepare('SELECT id, name, mode FROM workspaces WHERE id = ?').get(wsId) as { id: string; name: string; mode: string } | undefined;
+  const ws = stmt('SELECT id, name, mode FROM workspaces WHERE id = ?').get(wsId) as { id: string; name: string; mode: string } | undefined;
   if (!ws) throw new HttpError(404, 'Workspace not found');
   if (body.scope === 'member') {
     if (!body.memberId) throw new HttpError(400, 'memberId is required for member scope');
@@ -25,7 +25,7 @@ function resolve(req: Request, body: z.infer<typeof scopeInput>): Ctx {
     return { wsId, scope: 'member', memberId: m.id, label: m.role_label ? `${m.name} (${m.role_label})` : m.name, title: `${m.name}'s Year in Review` };
   }
   if (ws.mode !== 'team') throw new HttpError(400, 'Team scope requires a team workspace');
-  const names = (db.prepare('SELECT name FROM members WHERE workspace_id = ? ORDER BY created_at').all(wsId) as { name: string }[]).map((m) => m.name).join(', ');
+  const names = (stmt('SELECT name FROM members WHERE workspace_id = ? ORDER BY created_at').all(wsId) as { name: string }[]).map((m) => m.name).join(', ');
   return { wsId, scope: 'team', memberId: null, label: `Team "${ws.name}" (members: ${names})`, title: `${ws.name}: Team Year in Review` };
 }
 
@@ -81,7 +81,7 @@ const scopeWhere = (ctx: Ctx) =>
 
 const loadInsights = (ctx: Ctx): InsightRow[] => {
   const w = scopeWhere(ctx);
-  return (db.prepare(`SELECT * FROM insights WHERE ${w.sql} ORDER BY id`).all(w.arg) as { evidence_refs: string }[]).map((r) => parseInsight(r)) as unknown as InsightRow[];
+  return (stmt(`SELECT * FROM insights WHERE ${w.sql} ORDER BY id`).all(w.arg) as { evidence_refs: string }[]).map((r) => parseInsight(r)) as unknown as InsightRow[];
 };
 
 const toInput = (r: InsightRow): InsightInput => ({
@@ -97,7 +97,7 @@ const activeInsights = (ctx: Ctx) => {
   return all.filter((i) => isTeamVisible(i, shared));
 };
 
-const insertInsight = db.prepare(
+const insertInsight = stmt(
   `INSERT INTO insights (workspace_id, scope, member_id, category, title, summary, evidence_refs, confidence, thin_evidence_note, user_reshaped)
    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 );
@@ -109,12 +109,12 @@ function saveArtifact(ctx: Ctx, kind: 'chat_turn' | 'year_plan' | 'share_story',
       .prepare('SELECT id, share_token FROM artifacts WHERE workspace_id = ? AND kind = ? AND scope = ? AND member_id IS ?')
       .get(ctx.wsId, kind, ctx.scope, ctx.memberId) as { id: number; share_token: string | null } | undefined;
     if (ex) {
-      db.prepare("UPDATE artifacts SET payload = ?, updated_at = datetime('now') WHERE id = ?").run(json, ex.id);
+      stmt("UPDATE artifacts SET payload = ?, updated_at = datetime('now') WHERE id = ?").run(json, ex.id);
       return ex.share_token; // regenerating keeps the same share link
     }
   }
   const token = kind === 'share_story' ? randomBytes(18).toString('base64url') : null;
-  db.prepare('INSERT INTO artifacts (workspace_id, scope, member_id, kind, payload, share_token) VALUES (?, ?, ?, ?, ?, ?)').run(
+  stmt('INSERT INTO artifacts (workspace_id, scope, member_id, kind, payload, share_token) VALUES (?, ?, ?, ?, ?, ?)').run(
     ctx.wsId, ctx.scope, ctx.memberId, kind, json, token,
   );
   return token;
@@ -134,7 +134,7 @@ aiRouter.post('/workspaces/:wsId/analyze', rateLimit('ai'), async (req, res) => 
   const w = scopeWhere(ctx);
   db.transaction(() => {
     // user-reshaped insights survive unless overwriteReshaped is passed
-    db.prepare(`DELETE FROM insights WHERE ${w.sql} AND (user_reshaped = 0 OR ?)`).run(w.arg, body.overwriteReshaped ? 1 : 0);
+    stmt(`DELETE FROM insights WHERE ${w.sql} AND (user_reshaped = 0 OR ?)`).run(w.arg, body.overwriteReshaped ? 1 : 0);
     for (const i of out.insights) {
       insertInsight.run(ctx.wsId, ctx.scope, ctx.memberId, i.category, i.title, i.summary, JSON.stringify(i.evidenceRefs), i.confidence, i.thinEvidenceNote, 0);
     }
@@ -187,7 +187,7 @@ aiRouter.post('/workspaces/:wsId/insights', (req, res) => {
 
 aiRouter.patch('/workspaces/:wsId/insights/:insightId', (req, res) => {
   const wsId = req.params.wsId as string;
-  const row = db.prepare('SELECT * FROM insights WHERE id = ? AND workspace_id = ?').get(req.params.insightId, wsId) as
+  const row = stmt('SELECT * FROM insights WHERE id = ? AND workspace_id = ?').get(req.params.insightId, wsId) as
     | (Omit<InsightRow, 'evidence_refs'> & { evidence_refs: string })
     | undefined;
   if (!row) throw new HttpError(404, 'Insight not found');
@@ -202,7 +202,7 @@ aiRouter.patch('/workspaces/:wsId/insights/:insightId', (req, res) => {
   const confidence = b.confidence ?? row.confidence;
   const note = confidence === 'strong' ? null : b.thinEvidenceNote || row.thin_evidence_note || THIN_DEFAULT;
   const { isPrivate, ...content } = b;
-  db.prepare(
+  stmt(
     `UPDATE insights SET category = ?, title = ?, summary = ?, evidence_refs = ?, confidence = ?, thin_evidence_note = ?,
        is_private = ?, user_reshaped = ?, updated_at = datetime('now') WHERE id = ?`,
   ).run(
@@ -273,7 +273,7 @@ aiRouter.post('/workspaces/:wsId/story', rateLimit('ai'), async (req, res) => {
 // ---------- public read-only share ----------
 
 aiRouter.get('/share/:shareToken', (req, res) => {
-  const row = db.prepare("SELECT payload FROM artifacts WHERE kind = 'share_story' AND share_token = ?").get(req.params.shareToken) as { payload: string } | undefined;
+  const row = stmt("SELECT payload FROM artifacts WHERE kind = 'share_story' AND share_token = ?").get(req.params.shareToken) as { payload: string } | undefined;
   if (!row) throw new HttpError(404, 'Story not found');
   const { title, story, generatedAt } = JSON.parse(row.payload); // audit counts stay private to the owner
   res.json({ title, story, generatedAt });

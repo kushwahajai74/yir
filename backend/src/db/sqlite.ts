@@ -100,6 +100,14 @@ CREATE INDEX IF NOT EXISTS idx_insights_scope ON insights(workspace_id, scope, m
 CREATE INDEX IF NOT EXISTS idx_artifacts_lookup ON artifacts(workspace_id, kind, scope, member_id);
 `);
 
+const compiled = new Map<string, Database.Statement<unknown[]>>();
+/** Like db.prepare, but each distinct SQL text is parsed and compiled once and then reused (db.prepare re-parses it on every call). */
+export function stmt(sql: string): Database.Statement<unknown[]> {
+  let s = compiled.get(sql);
+  if (!s) { s = db.prepare<unknown[]>(sql); compiled.set(sql, s); }
+  return s;
+}
+
 /** One-time upgrade for databases made before PINs were hashed: any plain-text PIN is replaced by its hash. Safe to run on every start. */
 export function hashLegacyPins(): number {
   const legacy = (db.prepare('SELECT id, access_pin FROM members').all() as { id: string; access_pin: string }[]).filter((m) => !isHashed(m.access_pin));

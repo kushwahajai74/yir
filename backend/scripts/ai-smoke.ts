@@ -119,6 +119,21 @@ const chat = j({
   ok(/never as "you" or "the user"/.test(f2.calls[0].contents), 'public story prompt forbids "you" / "the user"');
 }
 
+{
+  // a reasoning model that stays overloaded (503 after its own retry) falls back to the lite model once
+  const { provider, calls } = fake([{ throw: apiErr(503) }, { throw: apiErr(503) }, plan]);
+  const r = await provider.generatePlan({ scopeLabel: 'T', insights });
+  ok(r.theme === 'Sustainable ownership' && calls.length === 3 && calls[0].model === reasoning && calls[2].model === env.AI_MODEL, 'reasoning model 503 twice -> falls back to AI_MODEL and succeeds');
+}
+{
+  const { provider, calls } = fake([{ throw: apiErr(503) }]);
+  ok((await code(provider.generatePlan({ scopeLabel: 'T', insights }))) === 'AI_UPSTREAM_ERROR' && calls.length === 4, '503 on both models -> AI_UPSTREAM_ERROR after one retry each');
+}
+{
+  const { provider, calls } = fake([{ throw: apiErr(400) }]);
+  ok((await code(provider.generatePlan({ scopeLabel: 'T', insights }))) === 'AI_UPSTREAM_ERROR' && calls.length === 1, 'a 400 on the reasoning model is not retried or sent to the lite model');
+}
+
 // --- retries & error mapping ---
 {
   const { provider, calls } = fake([{ text: 'not json' }, plan]);

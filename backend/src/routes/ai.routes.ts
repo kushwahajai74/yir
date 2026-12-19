@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { db, isTeamVisible, parseInsight, teamSharedRefs } from '../db/sqlite.js';
 import { findLeaks, privateOnlyTerms } from '../privacy.js';
+import { rateLimit } from '../rateLimit.js';
 import { getAIProvider, type EntryInput, type InsightInput } from '../services/ai/index.js';
 import { HttpError, requireMemberPin } from './workspaces.routes.js';
 
@@ -111,7 +112,7 @@ function saveArtifact(ctx: Ctx, kind: 'chat_turn' | 'year_plan' | 'share_story',
 
 // ---------- analyze ----------
 
-aiRouter.post('/workspaces/:wsId/analyze', async (req, res) => {
+aiRouter.post('/workspaces/:wsId/analyze', rateLimit('ai'), async (req, res) => {
   const body = scopeInput.extend({ overwriteReshaped: z.boolean().optional() }).parse(req.body);
   const ctx = resolve(req, body);
   const entries = scopedEntries(ctx, false);
@@ -133,7 +134,7 @@ aiRouter.post('/workspaces/:wsId/analyze', async (req, res) => {
 
 // ---------- chat ----------
 
-aiRouter.post('/workspaces/:wsId/chat', async (req, res) => {
+aiRouter.post('/workspaces/:wsId/chat', rateLimit('ai'), async (req, res) => {
   const body = scopeInput.extend({ message: z.string().trim().min(1).max(4000) }).parse(req.body);
   const ctx = resolve(req, body);
   const entries = scopedEntries(ctx, false);
@@ -205,7 +206,7 @@ aiRouter.patch('/workspaces/:wsId/insights/:insightId', (req, res) => {
 
 // ---------- plan ----------
 
-aiRouter.post('/workspaces/:wsId/plan', async (req, res) => {
+aiRouter.post('/workspaces/:wsId/plan', rateLimit('ai'), async (req, res) => {
   const ctx = resolve(req, scopeInput.parse(req.body));
   const insights = activeInsights(ctx);
   if (!insights.length) throw new HttpError(400, 'Run the analysis first: there are no insights to plan from.');
@@ -217,7 +218,7 @@ aiRouter.post('/workspaces/:wsId/plan', async (req, res) => {
 
 // ---------- story (hard privacy gate) ----------
 
-aiRouter.post('/workspaces/:wsId/story', async (req, res) => {
+aiRouter.post('/workspaces/:wsId/story', rateLimit('ai'), async (req, res) => {
   const ctx = resolve(req, scopeInput.parse(req.body));
 
   // 1. allowed entries: non-private only (and team-shared only for team scope)

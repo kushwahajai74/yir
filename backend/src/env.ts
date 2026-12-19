@@ -9,6 +9,7 @@ const schema = z.object({
   AI_MODEL: z.string().min(1),
   AI_REASONING_MODEL: z.string().min(1).optional(),
   GEMINI_API_KEY: z.string().min(1),
+  TRUST_PROXY: z.coerce.number().int().min(0).default(0), // how many reverse proxies sit in front (1 behind Caddy), so limits see the real visitor IP
   AI_DEBUG: z.string().optional(), // set to 1 to write full prompts/responses to <db dir>/ai-debug.log (contains your data)
 });
 

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { db } from '../db/sqlite.js';
 import { hashPin } from '../pin.js';
+import { rateLimit } from '../rateLimit.js';
 import { createSource, type SourceType } from '../ingest.js';
 import type { Format } from '../parsers/index.js';
 
@@ -254,7 +255,7 @@ function seedWorkspace(type: 'personal' | 'team') {
 
 export const seedRouter = Router();
 
-seedRouter.post('/workspaces/seed', (req, res) => {
+seedRouter.post('/workspaces/seed', rateLimit('create'), (req, res) => {
   const { type } = z.object({ type: z.enum(['personal', 'team']) }).parse(req.body);
   res.status(201).json(seedWorkspace(type));
 });

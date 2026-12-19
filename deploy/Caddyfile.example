@@ -1,0 +1,24 @@
+# Add ONE block like this to the Caddyfile that already serves your other project. Do not replace anything.
+#
+# Hostname: your VPS public IP with dots turned into dashes, plus .sslip.io. It resolves to your IP with no DNS setup,
+# and Caddy gets a free HTTPS certificate for it by itself (ports 80 and 443 are already open for your existing site).
+#   VPS IP 129.146.10.20  ->  129-146-10-20.sslip.io
+#
+# If certificate issuance for sslip.io ever fails (shared Let's Encrypt limits), use a free DuckDNS name instead,
+# e.g. yir-jai.duckdns.org pointed at the same IP, and put that name here.
+
+# ---- A) Caddy runs directly on the VPS (systemd service) ----
+129-146-10-20.sslip.io {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:3100
+}
+
+# ---- B) Caddy itself runs in a Docker container ----
+# 127.0.0.1 inside that container is the container, not the VPS. Reach the VPS with host.docker.internal and add
+#   extra_hosts: ["host.docker.internal:host-gateway"]
+# to the Caddy service in its compose file, then use:
+#
+# 129-146-10-20.sslip.io {
+# 	encode zstd gzip
+# 	reverse_proxy host.docker.internal:3100
+# }

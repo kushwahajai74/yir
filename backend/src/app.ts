@@ -11,6 +11,8 @@ import { sourcesRouter } from './routes/sources.routes.js';
 import { HttpError, workspacesRouter } from './routes/workspaces.routes.js';
 
 export const app = express();
+if (env.TRUST_PROXY) app.set('trust proxy', env.TRUST_PROXY);
+app.disable('x-powered-by');
 app.use(express.json({ limit: '2mb' }));
 
 app.get('/api/health', (_req, res) => {

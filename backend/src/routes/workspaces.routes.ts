@@ -2,13 +2,11 @@ import { Router, type Request } from 'express';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { db, isTeamVisible, parseInsight, teamSharedRefDates, teamSharedRefs } from '../db/sqlite.js';
+import { HttpError } from '../http.js';
 import { hashPin, verifyPin } from '../pin.js';
+import { assertPinNotLocked, clearPinFailures, rateLimit, recordPinFailure } from '../rateLimit.js';
 
-export class HttpError extends Error {
-  constructor(public status: number, message: string) {
-    super(message);
-  }
-}
+export { HttpError }; // other route files import it from here
 
 const pinSchema = z.string().min(4).max(12);
 const memberInput = z.object({
@@ -42,7 +40,13 @@ export function requireMemberPin(req: Request, wsId: string, memberId: string): 
     .get(memberId, wsId) as MemberRow | undefined;
   if (!member) throw new HttpError(404, 'Member not found');
   const pin = req.header('x-member-pin');
-  if (!pin || !verifyPin(pin, member.access_pin)) throw new HttpError(403, 'Invalid or missing x-member-pin');
+  if (!pin) throw new HttpError(403, 'Invalid or missing x-member-pin'); // no guess made, nothing to count
+  assertPinNotLocked(req, member.id); // too many wrong guesses: refuse even the right PIN for a while
+  if (!verifyPin(pin, member.access_pin)) {
+    recordPinFailure(req, member.id);
+    throw new HttpError(403, 'Invalid or missing x-member-pin');
+  }
+  clearPinFailures(req, member.id);
   return member;
 }
 
@@ -64,7 +68,7 @@ workspacesRouter.get('/workspaces', (_req, res) => {
   res.json(db.prepare('SELECT id, name, mode, created_at FROM workspaces ORDER BY created_at DESC').all());
 });
 
-workspacesRouter.post('/workspaces', (req, res) => {
+workspacesRouter.post('/workspaces', rateLimit('create'), (req, res) => {
   const body = createWorkspaceInput.parse(req.body);
   const wsId = randomUUID();
   const memberId = randomUUID();

@@ -6,6 +6,7 @@ import { db } from '../db/sqlite.js';
 import { createSource, type SourceType } from '../ingest.js';
 import type { Format } from '../parsers/index.js';
 import { verifyPin } from '../pin.js';
+import { assertPinNotLocked, clearPinFailures, recordPinFailure } from '../rateLimit.js';
 import { HttpError, requireMemberPin } from './workspaces.routes.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
@@ -131,18 +132,26 @@ sourcesRouter.patch('/workspaces/:wsId/members/:memberId/privacy', (req, res) =>
 sourcesRouter.get('/workspaces/:wsId/entries/:refCode', (req, res) => {
   const row = db
     .prepare(
-      `SELECT e.ref_code, e.entry_date, e.content, e.is_private, e.share_with_team,
+      `SELECT e.ref_code, e.entry_date, e.content, e.is_private, e.share_with_team, e.member_id,
               m.name AS member_name, m.access_pin, s.title AS source_title, s.source_type
        FROM source_entries e JOIN members m ON m.id = e.member_id JOIN sources s ON s.id = e.source_id
        WHERE e.workspace_id = ? AND e.ref_code = ?`,
     )
     .get(req.params.wsId, req.params.refCode) as
-    | (Flags & { access_pin: string; ref_code: string; entry_date: string | null; content: string; member_name: string; source_title: string; source_type: string })
+    | (Flags & { member_id: string; access_pin: string; ref_code: string; entry_date: string | null; content: string; member_name: string; source_title: string; source_type: string })
     | undefined;
   if (!row) throw new HttpError(404, 'Entry not found');
   const pin = req.header('x-member-pin');
-  const isOwner = !!pin && verifyPin(pin, row.access_pin);
-  if (!isOwner && (row.is_private || !row.share_with_team)) throw new HttpError(403, 'This entry is not shared');
-  const { access_pin, ...entry } = row;
+  const restricted = !!row.is_private || !row.share_with_team;
+  let isOwner = false;
+  if (pin && restricted) {
+    // the PIN only decides the outcome here, so this is the only place it can be guessed: count wrong tries like anywhere else
+    assertPinNotLocked(req, row.member_id);
+    isOwner = verifyPin(pin, row.access_pin);
+    if (isOwner) clearPinFailures(req, row.member_id);
+    else recordPinFailure(req, row.member_id);
+  }
+  if (restricted && !isOwner) throw new HttpError(403, 'This entry is not shared');
+  const { access_pin, member_id, ...entry } = row;
   res.json(entry);
 });

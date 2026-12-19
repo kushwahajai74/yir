@@ -3,7 +3,7 @@ import type { ChatChallenge, ShareableStory, YearAheadPlan, YearAnalysis } from 
 export type AIErrorCode = 'AI_RATE_LIMITED' | 'AI_TIMEOUT' | 'AI_PARSE_ERROR' | 'AI_UPSTREAM_ERROR';
 
 export class AIError extends Error {
-  constructor(public code: AIErrorCode, message: string) {
+  constructor(public code: AIErrorCode, message: string, public status?: number) {
     super(message);
   }
 }

@@ -8,6 +8,9 @@ const { app } = await import('../src/app.js');
 const { setAIProvider, AIError } = await import('../src/services/ai/index.js');
 const { fake, rec, flags } = await import('./fake-provider.js');
 const { privateOnlyTerms, findLeaks } = await import('../src/privacy.js');
+const { limits, resetRateLimits } = await import('../src/rateLimit.js');
+const defaults = { ...limits };
+limits.aiMax = 1e6; limits.createMax = 1e6; // the long scenario below makes many calls from one address; limiter tests tighten these on purpose
 type E = import('../src/services/ai/index.js').EntryInput;
 
 let failed = 0;
@@ -66,6 +69,56 @@ const aScope = { scope: 'member', memberId: A.id };
   ok(!leaked.includes('scrypt$') && !leaked.includes('access_pin'), 'no API response ever includes the stored hash or the PIN column');
 }
 
+// ---- abuse protection ----
+{
+  const legacy = `/workspaces/${pers.workspace.id}/members/legacy-member`;
+  const tryPin = async (pin: string) => (await api('GET', legacy, { pin })).status;
+  resetRateLimits();
+  const codes: number[] = [];
+  for (let i = 0; i < defaults.pinPerIpMax; i++) codes.push(await tryPin('0000'));
+  ok(codes.every((c) => c === 403), `first ${defaults.pinPerIpMax} wrong PINs are plain 403s`);
+  const locked = await api('GET', legacy, { pin: '0000' });
+  ok(locked.status === 429 && /Too many wrong PINs/.test(locked.body.error), 'the next guess is refused with 429 and a clear message');
+  ok((await tryPin('7777')) === 429, 'while locked, even the correct PIN is refused (so guessing gains nothing)');
+  ok((await api('GET', `/workspaces/${ws}/members/${A.id}`, { pin: A.pin })).status === 200, "one member's lockout does not affect anyone else");
+  resetRateLimits();
+  ok((await tryPin('7777')) === 200, 'after the lock expires the right PIN works again');
+
+  // the citation endpoint compares a PIN to a record's owner: it must not be a back door for guessing
+  const medRefLocal = (await member(A)).body.entries.find((e: any) => e.content.includes('PRIVATE_MEDICAL_LEAVE_OCT')).ref_code;
+  resetRateLimits();
+  const cite = async (pin: string, ref = medRefLocal) => (await api('GET', `/workspaces/${ws}/entries/${ref}`, { pin })).status;
+  const cc: number[] = [];
+  for (let i = 0; i < defaults.pinPerIpMax; i++) cc.push(await cite('0000'));
+  ok(cc.every((c) => c === 403) && (await cite('0000')) === 429 && (await cite(A.pin)) === 429, 'guessing an owner PIN through a private citation is locked out the same way');
+  resetRateLimits();
+  const shared = (await member(A)).body.entries.find((e: any) => !e.is_private && e.share_with_team);
+  const sc: number[] = [];
+  for (let i = 0; i < 15; i++) sc.push(await cite('not-a-pin', shared.ref_code));
+  ok(sc.every((c) => c === 200), "a teammate's PIN on a shared citation is never counted as a guess");
+
+  // a different address cannot dodge the per-member cap
+  resetRateLimits();
+  limits.pinPerIpMax = 1e6; limits.pinPerMemberMax = 3;
+  for (let i = 0; i < 3; i++) await tryPin('0000');
+  ok((await tryPin('0000')) === 429, 'per-member cap: wrong guesses from anywhere add up, whatever the per-address count');
+  limits.pinPerIpMax = defaults.pinPerIpMax; limits.pinPerMemberMax = defaults.pinPerMemberMax;
+
+  // AI quota and creation spam
+  resetRateLimits();
+  limits.aiMax = 2;
+  const ai = [];
+  for (let i = 0; i < 3; i++) ai.push((await api('POST', `/workspaces/${ws}/chat`, { json: { scope: 'team', message: 'q' } })).status);
+  ok(ai[0] === 200 && ai[1] === 200 && ai[2] === 429, 'AI endpoints: the 3rd call inside the window from one address is refused (429)');
+  limits.aiMax = 1e6;
+  resetRateLimits();
+  limits.createMax = 1;
+  const mk = () => api('POST', '/workspaces', { json: { name: 'x', mode: 'personal', member: { name: 'x', accessPin: '4321' } } });
+  ok((await mk()).status === 201 && (await mk()).status === 429, 'workspace creation is limited per address');
+  limits.createMax = 1e6;
+  resetRateLimits();
+}
+
 // ---- access control ----
 ok((await post('/analyze', aScope)).status === 403, 'member analyze without PIN -> 403');
 ok((await post('/analyze', aScope, B.pin)).status === 403, "member analyze with B's PIN -> 403");
@@ -96,7 +149,7 @@ const insightsA = r.body.insights;
 const chat = await post('/chat', { ...aScope, message: 'Which months drained me most, and why?' }, A.pin);
 ok(chat.status === 200 && chat.body.proposedInsightUpdates.length === 2, 'chat returns answer + proposedInsightUpdates');
 ok((await post('/chat', { ...aScope, message: 'hi' })).status === 403, 'chat without PIN -> 403');
-ok(JSON.stringify(rec.chat[0].insights.map((i: any) => i.id)) === JSON.stringify(insightsA.map((i: any) => i.id)), 'chat receives the active insights');
+ok(JSON.stringify(rec.chat.at(-1).insights.map((i: any) => i.id)) === JSON.stringify(insightsA.map((i: any) => i.id)), 'chat receives the active insights');
 const upd = chat.body.proposedInsightUpdates[0];
 const patch = (id: number, body: unknown, pin?: string) => api('PATCH', `/workspaces/${ws}/insights/${id}`, { json: body, pin });
 ok((await patch(upd.targetInsightId, { title: 'x' })).status === 403, 'insight PATCH without PIN -> 403');

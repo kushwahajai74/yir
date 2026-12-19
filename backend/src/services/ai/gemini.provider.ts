@@ -59,7 +59,7 @@ const isRateLimit = (e: unknown) =>
 function toAIError(e: unknown): AIError {
   if (e instanceof AIError) return e;
   if (isRateLimit(e)) return new AIError('AI_RATE_LIMITED', 'The AI model is rate limited. Please retry shortly.');
-  return new AIError('AI_UPSTREAM_ERROR', `AI provider error: ${(e as Error)?.message ?? 'unknown'}`.slice(0, 300));
+  return new AIError('AI_UPSTREAM_ERROR', `AI provider error: ${(e as Error)?.message ?? 'unknown'}`.slice(0, 300), (e as { status?: number })?.status);
 }
 
 const DEBUG_FILE = path.join(path.dirname(path.resolve(env.DB_PATH)), 'ai-debug.log');
@@ -170,7 +170,8 @@ ${fmtEntries(input.entries)}`;
     try {
       return await this.withRetry(primary, prompt, responseSchema, zodSchema);
     } catch (e) {
-      if (e instanceof AIError && e.code === 'AI_RATE_LIMITED' && primary !== env.AI_MODEL) {
+      // quota (429) or a model that stays overloaded after its retry (503): try the lighter model once
+      if (e instanceof AIError && (e.code === 'AI_RATE_LIMITED' || e.status === 503) && primary !== env.AI_MODEL) {
         return this.withRetry(env.AI_MODEL, prompt, responseSchema, zodSchema);
       }
       throw e;

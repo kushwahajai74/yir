@@ -1,0 +1,14 @@
+node_modules
+**/node_modules
+**/dist
+backend/data
+.git
+.claude
+.env
+.env.*
+**/.env
+**/.env.*
+*.log
+*.db
+*.db-*
+deploy

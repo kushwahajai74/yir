@@ -1,4 +1,6 @@
 import { GoogleGenAI, type Schema } from '@google/genai';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { z } from 'zod';
 import { env } from '../../env.js';
 import {
@@ -13,17 +15,22 @@ import { AIError, type AIProvider, type EntryInput, type InsightInput } from './
 /** The only part of the SDK this file uses; lets tests inject a fake. */
 export type GenAIClient = {
   models: {
-    generateContent(args: { model: string; contents: string; config: Record<string, unknown> }): Promise<{ text?: string }>;
+    generateContent(args: { model: string; contents: string; config: Record<string, unknown> }): Promise<{
+      text?: string;
+      candidates?: { finishReason?: string }[];
+      usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number; totalTokenCount?: number };
+    }>;
   };
 };
 
 const BASE_RULES = `You are the Year-in-Review Analyst. Work ONLY from the records provided below; never use outside knowledge and never invent facts.
 Each record has a reference code like [S1-E4]. Cite evidence using those exact codes, copied verbatim. Never invent a code.
 Be honest: when evidence is sparse, ambiguous or only suggestive, set confidence to "thin" and explain in thinEvidenceNote what data is missing. Do not overclaim.
-Insights the user has reshaped are authoritative: never contradict them.`;
+Insights the user has reshaped are authoritative: never contradict them.
+Records tagged [PRIVATE] belong to the user alone. You may use them to understand the person, but never quote or reveal their contents in any title, summary or answer text unless you also cite them in evidenceRefs/citedRefs. Never let a conclusion rest on a [PRIVATE] record without citing it.`;
 
 const fmtEntries = (entries: EntryInput[]) =>
-  entries.map((e) => `${e.memberName ? `[Member: ${e.memberName}] ` : ''}[${e.refCode}]${e.date ? ` (${e.date})` : ''} ${e.content}`).join('\n');
+  entries.map((e) => `${e.isPrivate ? '[PRIVATE] ' : ''}${e.memberName ? `[Member: ${e.memberName}] ` : ''}[${e.refCode}]${e.date ? ` (${e.date})` : ''} ${e.content}`).join('\n');
 
 const fmtInsights = (insights: InsightInput[]) =>
   insights.length
@@ -50,10 +57,18 @@ function toAIError(e: unknown): AIError {
   return new AIError('AI_UPSTREAM_ERROR', `AI provider error: ${(e as Error)?.message ?? 'unknown'}`.slice(0, 300));
 }
 
+const DEBUG_FILE = path.join(path.dirname(path.resolve(env.DB_PATH)), 'ai-debug.log');
+
+/** One metadata line to the console always; with AI_DEBUG=1 also the full detail (prompt / raw response) to ai-debug.log. */
+function log(line: string, detail?: string) {
+  console.log(`[ai] ${line}`);
+  if (env.AI_DEBUG === '1' && detail !== undefined) fs.appendFileSync(DEBUG_FILE, `\n=== ${new Date().toISOString()} ${line}\n${detail}\n`);
+}
+
 export class GeminiProvider implements AIProvider {
   private client: GenAIClient;
 
-  constructor(client?: GenAIClient, private timeoutMs = 40_000) {
+  constructor(client?: GenAIClient, private timeoutMs = 90_000) {
     this.client = client ?? (new GoogleGenAI({ apiKey: env.GEMINI_API_KEY }) as unknown as GenAIClient);
   }
 
@@ -67,7 +82,9 @@ Every insight needs at least one valid evidence reference.
 RECORDS:
 ${fmtEntries(input.entries)}`;
     const out = await this.generate('reasoning', prompt, yearAnalysisResponseSchema, yearAnalysisSchema);
-    return { insights: this.cleanInsights(out.insights, input.entries) };
+    const kept = this.cleanInsights(out.insights, input.entries);
+    log(`analyzeYear: model returned ${out.insights.length} insights, ${kept.length} kept after ref validation`, `RETURNED REFS: ${JSON.stringify(out.insights.map((i) => i.evidenceRefs))}`);
+    return { insights: kept };
   }
 
   async askAndChallenge(input: { scopeLabel: string; message: string; entries: EntryInput[]; insights: InsightInput[] }): Promise<ChatChallenge> {
@@ -87,7 +104,7 @@ ${input.message}`;
     const known = new Set(input.insights.map((i) => i.id));
     return {
       ...out,
-      citedRefs: out.citedRefs.filter((r) => valid.has(r)),
+      citedRefs: this.refs(out.citedRefs, valid),
       proposedInsightUpdates: this.cleanInsights(out.proposedInsightUpdates, input.entries).map((u) =>
         u.action === 'update' && !(u.targetInsightId !== null && known.has(u.targetInsightId)) ? { ...u, action: 'create' as const, targetInsightId: null } : u,
       ),
@@ -115,11 +132,16 @@ ${fmtEntries(input.entries)}`;
 
   // ---- internals ----
 
+  /** Models often echo refs as "[S1-E4]" or "S1-E4 (2026-02-10)": pull out the bare codes. */
+  private refs(list: string[], valid: Set<string>): string[] {
+    return [...new Set(list.flatMap((r) => r.match(/S\d+-E\d+/g) ?? []).filter((r) => valid.has(r)))];
+  }
+
   /** Strips hallucinated ref codes; drops insights left with no valid evidence; forces a note on thin insights. */
   private cleanInsights<T extends { evidenceRefs: string[]; confidence: 'strong' | 'thin'; thinEvidenceNote: string | null }>(items: T[], entries: EntryInput[]): T[] {
     const valid = new Set(entries.map((e) => e.refCode));
     return items
-      .map((i) => ({ ...i, evidenceRefs: [...new Set(i.evidenceRefs.filter((r) => valid.has(r)))] }))
+      .map((i) => ({ ...i, evidenceRefs: this.refs(i.evidenceRefs, valid) }))
       .filter((i) => i.evidenceRefs.length > 0)
       .map((i) => (i.confidence === 'thin' && !i.thinEvidenceNote?.trim() ? { ...i, thinEvidenceNote: 'Evidence for this is limited; more records would be needed to be sure.' } : i));
   }
@@ -139,20 +161,29 @@ ${fmtEntries(input.entries)}`;
 
   private async withRetry<S extends z.ZodTypeAny>(model: string, prompt: string, responseSchema: Schema, zodSchema: S): Promise<z.infer<S>> {
     let last: unknown;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const t0 = Date.now();
+      const tag = `model=${model} attempt=${attempt} promptChars=${prompt.length}`;
+      if (attempt === 1) log(`request ${tag}`, `PROMPT:\n${prompt}`);
       try {
-        const text = await this.call(model, prompt, responseSchema);
+        const res = await this.call(model, prompt, responseSchema);
+        const text = res.text ?? '';
+        const u = res.usageMetadata;
+        const meta = `${Date.now() - t0}ms finish=${res.candidates?.[0]?.finishReason ?? '?'} tokens(in/out/thinking)=${u?.promptTokenCount ?? '?'}/${u?.candidatesTokenCount ?? '?'}/${u?.thoughtsTokenCount ?? 0} responseChars=${text.length}`;
+        log(`response ${tag} ${meta}`, `RAW RESPONSE:\n${text}`);
         return this.parse(text, zodSchema);
       } catch (e) {
         last = e;
+        const why = e instanceof AIError ? e.code : `status=${(e as { status?: number })?.status ?? '?'}`;
         const retryable = (e instanceof AIError && e.code === 'AI_PARSE_ERROR') || transientStatus(e);
+        log(`FAILED ${tag} after ${Date.now() - t0}ms: ${why} ${(e as Error).message}${retryable && attempt === 1 ? ' -> retrying' : ''}`);
         if (!retryable) break;
       }
     }
     throw toAIError(last);
   }
 
-  private async call(model: string, prompt: string, responseSchema: Schema): Promise<string> {
+  private async call(model: string, prompt: string, responseSchema: Schema) {
     const ac = new AbortController();
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_, reject) => {
@@ -176,7 +207,7 @@ ${fmtEntries(input.entries)}`;
         }),
         timeout,
       ]);
-      return res.text ?? '';
+      return res;
     } finally {
       clearTimeout(timer);
     }

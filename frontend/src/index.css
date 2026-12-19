@@ -1,0 +1,49 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ground: #eef1ee;
+  --color-surface: #ffffff;
+  --color-ink: #1b2230;
+  --color-pencil: #566071;
+  --color-rule: #cdd3cd;
+  --color-action: #243b9b;
+  --color-action-hover: #1a2c78;
+  --color-marker: #ffe066;
+  --color-alert: #a4261d;
+  --color-alert-soft: #f9e6e3;
+  --font-sans: "Schibsted Grotesk Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-serif: "Source Serif 4 Variable", Georgia, "Times New Roman", serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+body {
+  background: var(--color-ground);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+h1, h2, h3, h4 { text-wrap: balance; letter-spacing: -0.012em; }
+
+/* Anything meant to be read as prose: conclusions, answers, the story. */
+.read {
+  font-family: var(--font-serif);
+  font-size: 1.0625rem;
+  line-height: 1.65;
+  max-width: 64ch;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-action);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+/* The one orchestrated motion: the evidence strip on the landing example draws itself once. */
+@keyframes rise { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+.strip-dot { animation: rise 0.45s ease-out both; animation-delay: calc(var(--i) * 70ms + 250ms); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

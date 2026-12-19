@@ -87,3 +87,32 @@ CREATE TABLE IF NOT EXISTS artifacts (
   FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
 );
 `);
+
+/** Insight row with evidence_refs decoded from its JSON text column. */
+export const parseInsight = <T extends { evidence_refs: string }>(r: T) => ({ ...r, evidence_refs: JSON.parse(r.evidence_refs) as string[] });
+
+/** ref_codes currently visible to the team rollup (entry and its source are non-private, entry is team-shared). */
+export function teamSharedRefs(wsId: string): Set<string> {
+  const rows = db
+    .prepare(
+      `SELECT e.ref_code FROM source_entries e JOIN sources s ON s.id = e.source_id
+       WHERE e.workspace_id = ? AND e.is_private = 0 AND s.is_private = 0 AND e.share_with_team = 1`,
+    )
+    .all(wsId) as { ref_code: string }[];
+  return new Set(rows.map((r) => r.ref_code));
+}
+
+/** Team-visible insight: not private AND every cited entry is still team-shared (taint check). */
+export const isTeamVisible = (i: { is_private: number; evidence_refs: string[] }, refs: Set<string>) =>
+  !i.is_private && i.evidence_refs.every((r) => refs.has(r));
+
+/** ref_code -> entry_date for every entry visible to the team rollup (no content). Lets the UI place team evidence on the year. */
+export function teamSharedRefDates(wsId: string): Record<string, string | null> {
+  const rows = db
+    .prepare(
+      `SELECT e.ref_code, e.entry_date FROM source_entries e JOIN sources s ON s.id = e.source_id
+       WHERE e.workspace_id = ? AND e.is_private = 0 AND s.is_private = 0 AND e.share_with_team = 1`,
+    )
+    .all(wsId) as { ref_code: string; entry_date: string | null }[];
+  return Object.fromEntries(rows.map((r) => [r.ref_code, r.entry_date]));
+}

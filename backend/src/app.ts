@@ -4,6 +4,8 @@ import path from 'node:path';
 import multer from 'multer';
 import { ZodError } from 'zod';
 import { env } from './env.js';
+import { AIError } from './services/ai/index.js';
+import { aiRouter } from './routes/ai.routes.js';
 import { seedRouter } from './routes/seed.routes.js';
 import { sourcesRouter } from './routes/sources.routes.js';
 import { HttpError, workspacesRouter } from './routes/workspaces.routes.js';
@@ -23,17 +25,20 @@ app.get('/api/health', (_req, res) => {
 app.use('/api', workspacesRouter);
 app.use('/api', sourcesRouter);
 app.use('/api', seedRouter);
+app.use('/api', aiRouter);
 
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'Not found' });
 });
 
-// Production: serve the built frontend (present from Task 5 on) on the same port.
+// Production: serve the built frontend on the same port; any non-/api GET falls back to index.html (SPA routes like /share/:token).
 if (env.NODE_ENV === 'production') {
-  const dist = path.resolve(process.cwd(), '../frontend/dist');
+  const dist = path.resolve(import.meta.dirname, '../../frontend/dist');
   if (fs.existsSync(dist)) {
     app.use(express.static(dist));
-    app.get('*', (_req, res) => res.sendFile(path.join(dist, 'index.html')));
+    app.use((req, res, next) => (req.method === 'GET' ? res.sendFile(path.join(dist, 'index.html')) : next()));
+  } else {
+    console.warn(`NODE_ENV=production but ${dist} is missing. Run "npm run build" first.`);
   }
 }
 
@@ -42,6 +47,9 @@ const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     res.status(400).json({ error: 'Invalid request', details: err.flatten() });
   } else if (err instanceof multer.MulterError) {
     res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: err.message });
+  } else if (err instanceof AIError) {
+    const status = { AI_RATE_LIMITED: 429, AI_TIMEOUT: 504, AI_PARSE_ERROR: 502, AI_UPSTREAM_ERROR: 502 }[err.code];
+    res.status(status).json({ error: err.message, code: err.code });
   } else if (err instanceof HttpError) {
     res.status(err.status).json({ error: err.message });
   } else {

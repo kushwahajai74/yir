@@ -9,6 +9,7 @@ const schema = z.object({
   AI_MODEL: z.string().min(1),
   AI_REASONING_MODEL: z.string().min(1).optional(),
   GEMINI_API_KEY: z.string().min(1),
+  AI_DEBUG: z.string().optional(), // set to 1 to write full prompts/responses to <db dir>/ai-debug.log (contains your data)
 });
 
 const parsed = schema.safeParse(process.env);

@@ -65,6 +65,11 @@ const chat = j({
   ok(c.responseMimeType === 'application/json' && !!c.responseSchema && !('tools' in c), 'JSON mime + responseSchema set, no tools / search grounding');
 }
 {
+  const { provider } = fake([j({ insights: [{ category: 'pattern', title: 'Bracketed', summary: 's', evidenceRefs: ['[S1-E2]', 'S1-E3 (2026-07-20)', '[S9-E9]'], confidence: 'strong' }] })]);
+  const r = await provider.analyzeYear({ scopeLabel: 'Test', entries });
+  ok(JSON.stringify(r.insights[0]?.evidenceRefs) === '["S1-E2","S1-E3"]', 'refs echoed as "[S1-E2]" / "S1-E3 (date)" are normalized; invented ones still stripped');
+}
+{
   const { provider, calls } = fake([chat]);
   const r = await provider.askAndChallenge({ scopeLabel: 'Test', message: 'Which months drained me?', entries, insights });
   ok(JSON.stringify(r.citedRefs) === '["S1-E1"]', 'askAndChallenge: citedRefs filtered');
@@ -133,9 +138,9 @@ const chat = j({
   ok((await code(provider.generateStory({ scopeLabel: 'T', entries, insights }))) === 'AI_TIMEOUT', 'hung call -> AI_TIMEOUT');
 }
 
-// --- live (optional) ---
-if (env.GEMINI_API_KEY === 'your_api_key_here') {
-  console.log('\nSKIPPED live Gemini checks: GEMINI_API_KEY is still the placeholder.');
+// --- live (opt-in: LIVE=1, spends 4 requests) ---
+if (!process.env.LIVE || env.GEMINI_API_KEY === 'your_api_key_here') {
+  console.log('\nSKIPPED live Gemini checks (set LIVE=1 with a real key to run them).');
 } else {
   console.log('\nLive Gemini checks:');
   const p = new GeminiProvider();

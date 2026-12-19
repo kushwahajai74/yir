@@ -10,6 +10,11 @@ export function getAIProvider(): AIProvider {
   return provider;
 }
 
+/** Test seam only: lets scripts inject a fake provider. Not used by the app. */
+export function setAIProvider(p: AIProvider | undefined) {
+  provider = p;
+}
+
 function createProvider(): AIProvider {
   switch (env.AI_PROVIDER) {
     case 'gemini':

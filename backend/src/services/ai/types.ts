@@ -9,7 +9,7 @@ export class AIError extends Error {
 }
 
 /** One addressable entry handed to the model. memberName is set for team-scope calls. */
-export type EntryInput = { refCode: string; date: string | null; content: string; memberName?: string };
+export type EntryInput = { refCode: string; date: string | null; content: string; memberName?: string; isPrivate?: boolean };
 
 export type InsightInput = {
   id: number;

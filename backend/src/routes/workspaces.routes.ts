@@ -1,7 +1,7 @@
 import { Router, type Request } from 'express';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
-import { db } from '../db/sqlite.js';
+import { db, isTeamVisible, parseInsight, teamSharedRefDates, teamSharedRefs } from '../db/sqlite.js';
 
 export class HttpError extends Error {
   constructor(public status: number, message: string) {
@@ -104,15 +104,18 @@ workspacesRouter.get('/workspaces/:wsId', (req, res) => {
        FROM members m WHERE m.workspace_id = ? ORDER BY m.created_at`,
     )
     .all(ws.id);
+  const shared = teamSharedRefs(ws.id);
   const insights = db
-    .prepare("SELECT * FROM insights WHERE workspace_id = ? AND scope = 'team' AND is_private = 0 ORDER BY id")
-    .all(ws.id);
+    .prepare("SELECT * FROM insights WHERE workspace_id = ? AND scope = 'team' ORDER BY id")
+    .all(ws.id)
+    .map((i) => parseInsight(i as { evidence_refs: string; is_private: number }))
+    .filter((i) => isTeamVisible(i, shared));
   const artifacts = db
     .prepare(
       "SELECT id, kind, payload, share_token, updated_at FROM artifacts WHERE workspace_id = ? AND scope = 'team' ORDER BY id",
     )
     .all(ws.id);
-  res.json({ workspace: ws, members, insights, artifacts });
+  res.json({ workspace: ws, members, insights, artifacts, refDates: teamSharedRefDates(ws.id) });
 });
 
 // Isolated member view: requires the member's PIN.
@@ -123,7 +126,10 @@ workspacesRouter.get('/workspaces/:wsId/members/:memberId', (req, res) => {
     member: publicMember(member),
     sources: db.prepare('SELECT * FROM sources WHERE member_id = ? ORDER BY id').all(memberId),
     entries: db.prepare('SELECT * FROM source_entries WHERE member_id = ? ORDER BY id').all(memberId),
-    insights: db.prepare("SELECT * FROM insights WHERE member_id = ? AND scope = 'member' ORDER BY id").all(memberId),
+    insights: db
+      .prepare("SELECT * FROM insights WHERE member_id = ? AND scope = 'member' ORDER BY id")
+      .all(memberId)
+      .map((i) => parseInsight(i as { evidence_refs: string })),
     artifacts: db.prepare("SELECT * FROM artifacts WHERE member_id = ? AND scope = 'member' ORDER BY id").all(memberId),
   });
 });

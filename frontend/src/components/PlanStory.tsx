@@ -12,7 +12,7 @@ export default function PlanStory({ c }: { c: Ctx }) {
   const stored = storyA ? parse<StoredStory>(storyA) : null;
   const [copied, setCopied] = useState(false);
 
-  const post = (key: string, path: string) => c.run(key, async () => { await api(`/workspaces/${c.wsId}/${path}`, { method: 'POST', body: c.scopeBody, pin: c.pin }); await c.reload(); });
+  const post = (key: string, path: string) => c.run(key, async () => { await api(`/workspaces/${c.wsId}/${path}`, { method: 'POST', body: c.scopeBody, pin: c.pin }); await c.reload(); }, key === 'plan' ? 'Plan ready' : 'Story ready');
   const link = storyA?.share_token ? `${location.origin}/share/${storyA.share_token}` : null;
   const reshaped = c.insights.filter((i) => i.user_reshaped).length;
   const used = (stored?.audit.usedInsightIds ?? []).map((id) => c.insights.find((i) => i.id === id)).filter((i): i is Insight => !!i);
@@ -21,7 +21,7 @@ export default function PlanStory({ c }: { c: Ctx }) {
     await api(`/workspaces/${c.wsId}/insights/${i.id}`, { method: 'PATCH', body: { isPrivate: true }, pin: c.pin });
     await api(`/workspaces/${c.wsId}/story`, { method: 'POST', body: c.scopeBody, pin: c.pin });
     await c.reload();
-  });
+  }, 'Story rewritten without that conclusion');
 
   return (
     <div className="grid gap-12 lg:grid-cols-2 lg:gap-16">

@@ -20,7 +20,7 @@ export default function Chat({ c }: { c: Ctx }) {
       const out = await api<ChatOut>(`/workspaces/${c.wsId}/chat`, { method: 'POST', body: { ...c.scopeBody, message }, pin: c.pin });
       setTurns((t) => [...t, { message, answer: out.answer, citedRefs: out.citedRefs, honestyNote: out.honestyNote, proposals: out.proposedInsightUpdates }]);
       setText('');
-    });
+    }, 'Answer ready');
   };
 
   const apply = (key: string, p: Proposal) =>
@@ -30,7 +30,7 @@ export default function Chat({ c }: { c: Ctx }) {
       else await api(`/workspaces/${c.wsId}/insights`, { method: 'POST', body: { ...c.scopeBody, ...body }, pin: c.pin });
       setApplied((s) => new Set(s).add(key));
       await c.reload();
-    });
+    }, 'Conclusion applied');
 
   return (
     <div className="grid gap-10 lg:grid-cols-[18rem_1fr] lg:gap-14">

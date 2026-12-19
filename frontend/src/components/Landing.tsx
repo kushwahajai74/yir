@@ -57,23 +57,30 @@ const STEPS = [
   ['Plan and share', 'A realistic plan for next year, and a story whose public link leaves out everything private.'],
 ];
 
-export default function Landing({ onStart }: { onStart: () => void }) {
-  useEffect(() => { document.title = 'Year-in-Review Analyst: what did your year actually say?'; }, []);
-
-  const Start = ({ big }: { big?: boolean }) => (
+/** Starts the app. Hovering or focusing it fetches the app's code so the next screen opens instantly. */
+function StartButton({ onStart, big }: { onStart: () => void; big?: boolean }) {
+  const prefetch = () => { void import('./Picker'); void import('./Workspace'); };
+  return (
     <a
       href="/app"
       onClick={(e) => { e.preventDefault(); onStart(); }}
+      onPointerEnter={prefetch}
+      onFocus={prefetch}
       className={`start-pill inline-flex items-center justify-center rounded-full bg-white font-semibold text-ink ${big ? 'min-h-14 px-12 text-lg' : 'min-h-11 px-8'} focus-visible:outline-offset-4 focus-visible:outline-white`}
     >
       Start
     </a>
   );
+}
+
+export default function Landing({ onStart }: { onStart: () => void }) {
+  useEffect(() => { document.title = 'Year-in-Review Analyst: what did your year actually say?'; }, []);
 
   return (
     <div className="bg-ink text-white">
       <a href="#how" className="sr-only rounded-md bg-white px-4 py-2 font-semibold text-ink focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-30">Skip to how it works</a>
 
+      <main>
       <section className="relative flex min-h-screen flex-col overflow-hidden">
         <nav aria-label="Main" className="mx-auto flex w-full max-w-6xl items-center justify-between px-5 py-5">
           <span className="font-semibold tracking-tight">Year in Review</span>
@@ -85,13 +92,12 @@ export default function Landing({ onStart }: { onStart: () => void }) {
           <p className="read enter mt-6 max-w-xl text-lg text-white/70" style={{ '--d': '0.35s' } as React.CSSProperties}>
             Bring your notes, calendar and spreadsheets. Get conclusions that point back to your own words, a plan for next year, and a story you can share without exposing anything private.
           </p>
-          <div className="enter mt-9" style={{ '--d': '0.6s' } as React.CSSProperties}><Start big /></div>
+          <div className="enter mt-9" style={{ '--d': '0.6s' } as React.CSSProperties}><StartButton onStart={onStart} big /></div>
         </div>
 
         <div className="mx-auto w-full max-w-6xl px-3 pb-4 [mask-image:linear-gradient(to_top,black_60%,transparent)]"><YearField /></div>
       </section>
 
-      <main>
         <section id="how" aria-labelledby="how-h" className="mx-auto max-w-6xl px-5 py-24">
           <Reveal><h2 id="how-h" className="max-w-xl text-3xl font-semibold tracking-tight sm:text-4xl">From a year of scattered notes to a plan you believe in</h2></Reveal>
           <ol className="mt-12 grid gap-x-8 gap-y-10 sm:grid-cols-2 lg:grid-cols-4">
@@ -143,7 +149,7 @@ export default function Landing({ onStart }: { onStart: () => void }) {
               </Reveal>
             ))}
           </dl>
-          <Reveal className="mt-14 flex justify-center"><Start /></Reveal>
+          <Reveal className="mt-14 flex justify-center"><StartButton onStart={onStart} /></Reveal>
         </section>
       </main>
 

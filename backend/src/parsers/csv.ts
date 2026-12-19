@@ -33,7 +33,7 @@ function summaries(rows: Row[], cols: string[], dateCol?: string): ParsedEntry[]
       if (!k) continue;
       const v = g.get(k) ?? { n: 0, sum: 0 };
       v.n++;
-      if (amountCol) v.sum += parseFloat((r[amountCol] ?? '').replace(/[^0-9.\-]/g, '')) || 0;
+      if (amountCol) v.sum += parseFloat((r[amountCol] ?? '').replace(/[^0-9.-]/g, '')) || 0;
       g.set(k, v);
     }
     for (const [k, v] of [...g].sort(([a], [b]) => a.localeCompare(b))) {

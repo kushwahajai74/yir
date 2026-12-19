@@ -60,7 +60,7 @@ export function Cited({ text, onCite }: { text: string; onCite: (c: string) => v
 export function Modal({ title, onClose, children }: { title: string; onClose?: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
-  close.current = onClose;
+  useEffect(() => { close.current = onClose; }); // latest handler, without writing the ref during render
   const titleId = useId();
 
   // Focus moves into the dialog, Tab stays inside it, Escape closes it, and focus returns to where it was.

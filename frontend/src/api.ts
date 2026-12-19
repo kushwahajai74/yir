@@ -44,9 +44,12 @@ export async function api<T>(path: string, o: { method?: string; body?: unknown;
     throw new ApiError(0, 'Cannot reach the server. Is the backend running?');
   }
   const text = await res.text();
-  let data: any = null;
+  let data: unknown = null;
   try { data = text ? JSON.parse(text) : null; } catch { /* non-JSON error page */ }
-  if (!res.ok) throw new ApiError(res.status, data?.error ?? res.statusText, data?.code);
+  if (!res.ok) {
+    const body = (data ?? {}) as { error?: string; code?: string };
+    throw new ApiError(res.status, body.error ?? res.statusText, body.code);
+  }
   return data as T;
 }
 
@@ -65,7 +68,7 @@ export type Ctx = {
   scopeBody: { scope: 'team' } | { scope: 'member'; memberId: string };
   insights: Insight[]; artifacts: Artifact[]; sources: Source[]; entries: Entry[]; members: MemberInfo[]; refDates: Record<string, string | null>;
   busy: string | null;
-  run: (key: string, fn: () => Promise<unknown>) => Promise<void>;
+  run: (key: string, fn: () => Promise<unknown>, done?: string) => Promise<void>;
   reload: () => Promise<void>;
   onCite: (ref: string) => void;
 };

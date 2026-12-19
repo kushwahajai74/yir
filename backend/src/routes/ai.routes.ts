@@ -37,11 +37,21 @@ type EntryRow = { ref_code: string; entry_date: string | null; content: string; 
  *  - member + publicOnly (story): only non-private entries of non-private sources.
  *  - member otherwise: everything the member owns, private included (honest personal reflection).
  */
+const entryFilter = (ctx: Ctx, publicOnly: boolean) =>
+  ctx.scope === 'team'
+    ? 'e.workspace_id = ? AND e.is_private = 0 AND s.is_private = 0 AND e.share_with_team = 1'
+    : `e.member_id = ?${publicOnly ? ' AND e.is_private = 0 AND s.is_private = 0' : ''}`;
+
+/** Just the ref codes of the same entries (no text), for validating citations cheaply. */
+function scopedRefs(ctx: Ctx): Set<string> {
+  const rows = db
+    .prepare(`SELECT e.ref_code FROM source_entries e JOIN sources s ON s.id = e.source_id WHERE ${entryFilter(ctx, false)}`)
+    .all(ctx.scope === 'team' ? ctx.wsId : ctx.memberId) as { ref_code: string }[];
+  return new Set(rows.map((r) => r.ref_code));
+}
+
 function scopedEntries(ctx: Ctx, publicOnly: boolean): EntryInput[] {
-  const where =
-    ctx.scope === 'team'
-      ? 'e.workspace_id = ? AND e.is_private = 0 AND s.is_private = 0 AND e.share_with_team = 1'
-      : `e.member_id = ?${publicOnly ? ' AND e.is_private = 0 AND s.is_private = 0' : ''}`;
+  const where = entryFilter(ctx, publicOnly);
   const rows = db
     .prepare(
       `SELECT e.ref_code, e.entry_date, e.content, e.is_private, m.name AS member_name
@@ -160,7 +170,7 @@ const insightFields = z.object({
 const THIN_DEFAULT = 'Evidence for this is limited; more records would be needed to be sure.';
 
 const validRefs = (ctx: Ctx, refs: string[]) => {
-  const ok = new Set(scopedEntries(ctx, false).map((e) => e.refCode));
+  const ok = scopedRefs(ctx);
   return [...new Set(refs.filter((r) => ok.has(r)))];
 };
 

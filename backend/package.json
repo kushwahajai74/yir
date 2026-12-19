@@ -6,7 +6,9 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "start": "node dist/index.js"
+    "start": "node dist/index.js",
+    "test:unit": "node --import tsx --test test/*.test.ts",
+    "test": "npm run test:unit && tsx scripts/ai-smoke.ts && tsx scripts/e2e.ts"
   },
   "dependencies": {
     "@google/genai": "^2.32.0",

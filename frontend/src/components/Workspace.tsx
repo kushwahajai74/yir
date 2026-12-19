@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Lock, Plus, Users } from 'lucide-react';
 import { api, pins, toUiError, ApiError, type Ctx, type MemberData, type Overview, type UiError } from '../api';
 import CitationModal from './CitationModal';
@@ -18,7 +18,8 @@ export default function Workspace({ wsId, onExit }: { wsId: string; onExit: () =
   const [step, setStepState] = useState(() => Number(sessionStorage.getItem('yir.step') ?? 0));
   const [pv, setPv] = useState(0); // bumps when a PIN is stored or cleared
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<{ err: UiError; retry?: () => void } | null>(null);
+  const [error, setError] = useState<{ err: UiError; again?: { key: string; fn: () => Promise<unknown>; done?: string } } | null>(null);
+  const [status, setStatus] = useState(''); // announced to screen readers when an action finishes
   const [cite, setCite] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
 
@@ -35,39 +36,43 @@ export default function Workspace({ wsId, onExit }: { wsId: string; onExit: () =
 
   const memberId = view?.kind === 'member' ? view.id : null;
   const pin = memberId ? pins.get(memberId) : null;
-  void pv;
+
+  const exit = useRef(onExit); // latest onExit without making effects depend on it
+  useEffect(() => { exit.current = onExit; });
 
   const reload = useCallback(async () => {
-    const ov = await api<Overview>(`/workspaces/${wsId}`);
+    const memberPin = view?.kind === 'member' ? pins.get(view.id) : null;
+    // the overview and the member's own data are independent, so fetch them together
+    const [ov, md] = await Promise.all([
+      api<Overview>(`/workspaces/${wsId}`),
+      view?.kind === 'member' && memberPin
+        ? api<MemberData>(`/workspaces/${wsId}/members/${view.id}`, { pin: memberPin }).catch((e: unknown) => {
+            if (e instanceof ApiError && e.status === 403) { pins.clear(view.id); setPv((n) => n + 1); return null; }
+            throw e;
+          })
+        : null,
+    ]);
     setOverview(ov);
-    if (!view) {
-      setViewState(ov.workspace.mode === 'team' ? { kind: 'team' } : { kind: 'member', id: ov.members[0].id });
-      return;
-    }
-    if (view.kind === 'member') {
-      const p = pins.get(view.id);
-      if (!p) return;
-      try {
-        setMem(await api<MemberData>(`/workspaces/${wsId}/members/${view.id}`, { pin: p }));
-      } catch (e) {
-        if (e instanceof ApiError && e.status === 403) { pins.clear(view.id); setPv((n) => n + 1); } else throw e;
-      }
-    }
-  }, [wsId, view, pv]);
+    if (!view) setViewState(ov.workspace.mode === 'team' ? { kind: 'team' } : { kind: 'member', id: ov.members[0].id });
+    else if (md) setMem(md);
+  }, [wsId, view]);
 
   useEffect(() => {
+    // fetch on mount and whenever the view or a PIN changes; state is set only after the request resolves
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     reload().catch((e) => {
-      if (e instanceof ApiError && e.status === 404 && !overview) onExit(); // workspace no longer exists (e.g. database was reset)
+      if (e instanceof ApiError && e.status === 404) exit.current(); // workspace no longer exists (e.g. database was reset)
       else setError({ err: toUiError(e) });
     });
-  }, [reload]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [reload, pv]);
 
   useEffect(() => { document.title = overview ? `${overview.workspace.name} · Year-in-Review Analyst` : 'Year-in-Review Analyst'; }, [overview]);
 
-  const run = useCallback(async (key: string, fn: () => Promise<unknown>) => {
+  const run = useCallback(async (key: string, fn: () => Promise<unknown>, done?: string) => {
     setBusy(key);
     setError(null);
-    try { await fn(); } catch (e) { setError({ err: toUiError(e), retry: () => void run(key, fn) }); } finally { setBusy(null); }
+    setStatus('');
+    try { await fn(); if (done) setStatus(done); } catch (e) { setError({ err: toUiError(e), again: { key, fn, done } }); } finally { setBusy(null); }
   }, []);
 
   if (!overview || !view) {
@@ -99,7 +104,7 @@ export default function Workspace({ wsId, onExit }: { wsId: string; onExit: () =
   return (
     <div className="min-h-screen">
       <a href="#main" className="sr-only rounded-md bg-surface px-4 py-2 font-semibold focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-30">Skip to content</a>
-      <p className="sr-only" role="status">{busy ? 'Working…' : ''}</p>
+      <p className="sr-only" role="status">{busy ? 'Working…' : status}</p>
 
       <header className="mx-auto max-w-5xl px-4 pt-4">
         <button type="button" onClick={onExit} className="-ml-1 flex min-h-8 items-center gap-1 rounded px-1 text-sm text-pencil hover:text-ink"><ArrowLeft className="size-4" />All workspaces</button>
@@ -140,24 +145,26 @@ export default function Workspace({ wsId, onExit }: { wsId: string; onExit: () =
           ))}
         </div>
 
-        {error && <ErrorBanner error={error.err} onRetry={error.retry} onDismiss={() => setError(null)} />}
+        {error && <ErrorBanner error={error.err} onRetry={error.again ? () => void run(error.again!.key, error.again!.fn, error.again!.done) : undefined} onDismiss={() => setError(null)} />}
 
-        {needsUnlock ? (
-          <UnlockModal
-            wsId={wsId} id={view.kind === 'member' ? view.id : ''} name={overview.members.find((m) => m.id === memberId)?.name ?? ''}
-            onDone={() => setPv((n) => n + 1)}
-            onCancel={() => (ws.mode === 'team' ? setView({ kind: 'team' }) : onExit())}
-          />
-        ) : !ready ? (
-          <p className="py-10 text-center text-pencil" role="status">Loading…</p>
-        ) : (
-          <div key={scopeKey + step} id="panel" role="tabpanel" aria-labelledby={`tab-${step}`}>
-            {step === 0 && <Sources c={ctx} />}
-            {step === 1 && <Insights c={ctx} />}
-            {step === 2 && <Chat c={ctx} />}
-            {step === 3 && <PlanStory c={ctx} />}
-          </div>
-        )}
+        <div id="panel" role="tabpanel" aria-labelledby={`tab-${step}`}>
+          {needsUnlock ? (
+            <UnlockModal
+              wsId={wsId} id={view.kind === 'member' ? view.id : ''} name={overview.members.find((m) => m.id === memberId)?.name ?? ''}
+              onDone={() => setPv((n) => n + 1)}
+              onCancel={() => (ws.mode === 'team' ? setView({ kind: 'team' }) : onExit())}
+            />
+          ) : !ready ? (
+            <p className="py-10 text-center text-pencil" role="status">Loading…</p>
+          ) : (
+            <div key={scopeKey + step}>
+              {step === 0 && <Sources c={ctx} />}
+              {step === 1 && <Insights c={ctx} />}
+              {step === 2 && <Chat c={ctx} />}
+              {step === 3 && <PlanStory c={ctx} />}
+            </div>
+          )}
+        </div>
       </main>
 
       {cite && <CitationModal wsId={wsId} refCode={cite} pin={pin} onClose={() => setCite(null)} />}

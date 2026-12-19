@@ -37,8 +37,18 @@ app.use('/api', (_req, res) => {
 if (env.NODE_ENV === 'production') {
   const dist = path.resolve(import.meta.dirname, '../../frontend/dist');
   if (fs.existsSync(dist)) {
-    app.use(express.static(dist));
-    app.use((req, res, next) => (req.method === 'GET' ? res.sendFile(path.join(dist, 'index.html')) : next()));
+    // Vite names files in /assets by content hash, so they can be cached for a year; index.html must always be revalidated.
+    app.use(
+      express.static(dist, {
+        index: false,
+        setHeaders: (res, file) => res.setHeader('Cache-Control', file.includes(`${path.sep}assets${path.sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache'),
+      }),
+    );
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+      res.setHeader('Cache-Control', 'no-cache');
+      res.sendFile(path.join(dist, 'index.html'));
+    });
   } else {
     console.warn(`NODE_ENV=production but ${dist} is missing. Run "npm run build" first.`);
   }

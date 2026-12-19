@@ -1,7 +1,7 @@
 import { Router, type Request } from 'express';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { db, isTeamVisible, parseInsight, teamSharedRefDates, teamSharedRefs } from '../db/sqlite.js';
+import { db, isTeamVisible, parseInsight, teamSharedRefDates } from '../db/sqlite.js';
 import { HttpError } from '../http.js';
 import { hashPin, verifyPin } from '../pin.js';
 import { assertPinNotLocked, clearPinFailures, rateLimit, recordPinFailure } from '../rateLimit.js';
@@ -103,7 +103,8 @@ workspacesRouter.get('/workspaces/:wsId', (req, res) => {
        FROM members m WHERE m.workspace_id = ? ORDER BY m.created_at`,
     )
     .all(ws.id);
-  const shared = teamSharedRefs(ws.id);
+  const refDates = teamSharedRefDates(ws.id); // one scan: its keys are the team-visible refs
+  const shared = new Set(Object.keys(refDates));
   const insights = db
     .prepare("SELECT * FROM insights WHERE workspace_id = ? AND scope = 'team' ORDER BY id")
     .all(ws.id)
@@ -114,7 +115,7 @@ workspacesRouter.get('/workspaces/:wsId', (req, res) => {
       "SELECT id, kind, payload, share_token, updated_at FROM artifacts WHERE workspace_id = ? AND scope = 'team' ORDER BY id",
     )
     .all(ws.id);
-  res.json({ workspace: ws, members, insights, artifacts, refDates: teamSharedRefDates(ws.id) });
+  res.json({ workspace: ws, members, insights, artifacts, refDates });
 });
 
 // Isolated member view: requires the member's PIN.

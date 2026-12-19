@@ -16,7 +16,7 @@ export default function Insights({ c }: { c: Ctx }) {
     c.run('analyze', async () => {
       await api(`/workspaces/${c.wsId}/analyze`, { method: 'POST', body: { ...c.scopeBody, overwriteReshaped: overwrite }, pin: c.pin });
       await c.reload();
-    });
+    }, 'Analysis finished. The conclusions are listed below.');
   const hasReshaped = c.insights.some((i) => i.user_reshaped);
 
   return (
@@ -51,7 +51,7 @@ export default function Insights({ c }: { c: Ctx }) {
 function InsightEntry({ i, c }: { i: Insight; c: Ctx }) {
   const [edit, setEdit] = useState(false);
   const [f, setF] = useState({ title: i.title, summary: i.summary, category: i.category, confidence: i.confidence, note: i.thin_evidence_note ?? '' });
-  const patch = (body: object) => c.run('insight', async () => { await api(`/workspaces/${c.wsId}/insights/${i.id}`, { method: 'PATCH', body, pin: c.pin }); await c.reload(); });
+  const patch = (body: object) => c.run('insight', async () => { await api(`/workspaces/${c.wsId}/insights/${i.id}`, { method: 'PATCH', body, pin: c.pin }); await c.reload(); }, 'Conclusion saved');
   const thin = i.confidence === 'thin';
 
   if (edit) {

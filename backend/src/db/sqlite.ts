@@ -89,6 +89,17 @@ CREATE TABLE IF NOT EXISTS artifacts (
 );
 `);
 
+// Indexes for the lookups the app does on every request (by workspace, member, source, scope). IF NOT EXISTS makes this safe on old databases.
+db.exec(`
+CREATE INDEX IF NOT EXISTS idx_members_workspace ON members(workspace_id);
+CREATE INDEX IF NOT EXISTS idx_sources_member ON sources(member_id);
+CREATE INDEX IF NOT EXISTS idx_entries_source ON source_entries(source_id);
+CREATE INDEX IF NOT EXISTS idx_entries_member ON source_entries(member_id);
+CREATE INDEX IF NOT EXISTS idx_entries_team_view ON source_entries(workspace_id, is_private, share_with_team);
+CREATE INDEX IF NOT EXISTS idx_insights_scope ON insights(workspace_id, scope, member_id);
+CREATE INDEX IF NOT EXISTS idx_artifacts_lookup ON artifacts(workspace_id, kind, scope, member_id);
+`);
+
 /** One-time upgrade for databases made before PINs were hashed: any plain-text PIN is replaced by its hash. Safe to run on every start. */
 export function hashLegacyPins(): number {
   const legacy = (db.prepare('SELECT id, access_pin FROM members').all() as { id: string; access_pin: string }[]).filter((m) => !isHashed(m.access_pin));

@@ -64,3 +64,10 @@ h1, h2, h3, h4 { text-wrap: balance; letter-spacing: -0.012em; }
 
 .start-pill { transition: transform 0.25s ease, box-shadow 0.25s ease; }
 .start-pill:hover { transform: translateY(-2px); box-shadow: 0 10px 30px -10px rgba(255, 255, 255, 0.45); }
+
+/* Windows High Contrast / forced colors: keep the decorative dots and the dashed "thin evidence" rules visible. */
+@media (forced-colors: active) {
+  .hero-dot, .strip-dot { forced-color-adjust: none; fill: CanvasText; }
+  .hero-dot.hot { fill: Highlight; }
+  button, a { forced-color-adjust: auto; }
+}

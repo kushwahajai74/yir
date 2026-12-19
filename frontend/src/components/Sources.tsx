@@ -62,7 +62,7 @@ function AddSource({ c }: { c: Ctx }) {
       }
       setFile(null); setTitle(''); setText('');
       await c.reload();
-    });
+    }, 'Source added');
   };
 
   return (
@@ -114,7 +114,7 @@ function SourceList({ c }: { c: Ctx }) {
     c.run('privacy', async () => {
       await api(`/workspaces/${c.wsId}/members/${c.memberId}/privacy`, { method: 'PATCH', body: { targetType, targetId, ...body }, pin: c.pin });
       await c.reload();
-    });
+    }, 'Privacy setting saved');
   const team = c.wsMode === 'team';
 
   if (!c.sources.length) return <p className="text-pencil">No sources yet. Add notes, a CSV or a calendar export above.</p>;

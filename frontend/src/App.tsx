@@ -1,8 +1,11 @@
-import { useEffect, useState } from 'react';
-import Landing from './components/Landing';
-import Picker from './components/Picker';
-import ShareView from './components/ShareView';
-import Workspace from './components/Workspace';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import ErrorBoundary from './components/ErrorBoundary';
+
+// Each screen is its own chunk: the landing page never downloads the app's code, and a shared story never downloads either.
+const Landing = lazy(() => import('./components/Landing'));
+const Picker = lazy(() => import('./components/Picker'));
+const ShareView = lazy(() => import('./components/ShareView'));
+const Workspace = lazy(() => import('./components/Workspace'));
 
 export default function App() {
   const [path, setPath] = useState(location.pathname);
@@ -15,9 +18,15 @@ export default function App() {
   const go = (to: string) => { history.pushState(null, '', to); setPath(to); };
 
   const share = path.match(/^\/share\/([^/]+)/);
-  if (share) return <ShareView token={share[1]} />;
-  if (path.startsWith('/app')) return <Main home={() => go('/')} />;
-  return <Landing onStart={() => go('/app')} />;
+  const inApp = path.startsWith('/app');
+  return (
+    <ErrorBoundary>
+      {/* the landing page is dark, so its loading state is too: no white flash */}
+      <Suspense fallback={<div role="status" className={`min-h-screen ${share || inApp ? '' : 'bg-ink'}`}><span className="sr-only">Loading…</span></div>}>
+        {share ? <ShareView token={share[1]} /> : inApp ? <Main home={() => go('/')} /> : <Landing onStart={() => go('/app')} />}
+      </Suspense>
+    </ErrorBoundary>
+  );
 }
 
 function Main({ home }: { home: () => void }) {

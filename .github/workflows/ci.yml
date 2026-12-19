@@ -1,0 +1,24 @@
+# CI needs no real API key and no network access to Gemini: all AI tests use fake clients.
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      AI_MODEL: gemini-3.5-flash-lite
+      AI_REASONING_MODEL: gemini-3.8-flash
+      GEMINI_API_KEY: ci-dummy-key
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test

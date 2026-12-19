@@ -25,6 +25,19 @@ before(async () => {
 after(() => { server.close(); server.closeAllConnections(); });
 
 describe('API over HTTP', () => {
+  it('every response carries the security headers (CSP, no framing, no sniffing, no referrer)', async () => {
+    for (const p of ['/api/health', '/api/nope', '/']) {
+      const h = (await fetch(`${base}${p}`)).headers;
+      assert.match(h.get('content-security-policy') ?? '', /default-src 'self'.*script-src 'self'.*frame-ancestors 'none'.*object-src 'none'/, p);
+      assert.equal(h.get('x-frame-options'), 'DENY', p);
+      assert.equal(h.get('x-content-type-options'), 'nosniff', p);
+      assert.equal(h.get('referrer-policy'), 'no-referrer', p);
+      assert.ok(h.get('permissions-policy'), p);
+    }
+  });
+  it('HSTS is sent only when the request came in over HTTPS (behind the proxy)', async () => {
+    assert.equal((await fetch(`${base}/api/health`)).headers.get('strict-transport-security'), null);
+  });
   it('/api/health returns JSON and hides x-powered-by', async () => {
     const r = await fetch(`${base}/api/health`);
     assert.equal(r.status, 200);

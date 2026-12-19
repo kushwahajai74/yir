@@ -13,6 +13,20 @@ import { HttpError, workspacesRouter } from './routes/workspaces.routes.js';
 export const app = express();
 if (env.TRUST_PROXY) app.set('trust proxy', env.TRUST_PROXY);
 app.disable('x-powered-by');
+
+// Security headers (no dependency): the app loads only its own scripts, fonts and API; it cannot be framed; nothing sniffs types or leaks referrers.
+// style-src allows inline because React sets style attributes (CSS variables for the animations); scripts stay strictly same-origin.
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
+app.use((req, res, next) => {
+  res.setHeader('Content-Security-Policy', CSP);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  if (req.secure) res.setHeader('Strict-Transport-Security', 'max-age=15552000'); // only when the request arrived over HTTPS (via the proxy)
+  next();
+});
 app.use(express.json({ limit: '2mb' }));
 
 app.get('/api/health', (_req, res) => {

@@ -1,0 +1,196 @@
+import { GoogleGenAI, type Schema } from '@google/genai';
+import type { z } from 'zod';
+import { env } from '../../env.js';
+import {
+  chatChallengeResponseSchema, chatChallengeSchema,
+  shareableStoryResponseSchema, shareableStorySchema,
+  yearAheadPlanResponseSchema, yearAheadPlanSchema,
+  yearAnalysisResponseSchema, yearAnalysisSchema,
+  type ChatChallenge, type ShareableStory, type YearAheadPlan, type YearAnalysis,
+} from './schemas.js';
+import { AIError, type AIProvider, type EntryInput, type InsightInput } from './types.js';
+
+/** The only part of the SDK this file uses; lets tests inject a fake. */
+export type GenAIClient = {
+  models: {
+    generateContent(args: { model: string; contents: string; config: Record<string, unknown> }): Promise<{ text?: string }>;
+  };
+};
+
+const BASE_RULES = `You are the Year-in-Review Analyst. Work ONLY from the records provided below; never use outside knowledge and never invent facts.
+Each record has a reference code like [S1-E4]. Cite evidence using those exact codes, copied verbatim. Never invent a code.
+Be honest: when evidence is sparse, ambiguous or only suggestive, set confidence to "thin" and explain in thinEvidenceNote what data is missing. Do not overclaim.
+Insights the user has reshaped are authoritative: never contradict them.`;
+
+const fmtEntries = (entries: EntryInput[]) =>
+  entries.map((e) => `${e.memberName ? `[Member: ${e.memberName}] ` : ''}[${e.refCode}]${e.date ? ` (${e.date})` : ''} ${e.content}`).join('\n');
+
+const fmtInsights = (insights: InsightInput[]) =>
+  insights.length
+    ? insights
+        .map(
+          (i) =>
+            `#${i.id} [${i.category}] ${i.title}${i.userReshaped ? ' (USER-RESHAPED)' : ''}: ${i.summary} | confidence: ${i.confidence}${
+              i.thinEvidenceNote ? ` (${i.thinEvidenceNote})` : ''
+            } | evidence: ${i.evidenceRefs.join(', ') || 'none'}`,
+        )
+        .join('\n')
+    : '(none yet)';
+
+const transientStatus = (e: unknown) => {
+  const s = (e as { status?: number })?.status;
+  return s === 503 || s === 500 || s === 502 || s === 504;
+};
+const isRateLimit = (e: unknown) =>
+  (e as { status?: number })?.status === 429 || /RESOURCE_EXHAUSTED|\b429\b/.test(String((e as Error)?.message ?? ''));
+
+function toAIError(e: unknown): AIError {
+  if (e instanceof AIError) return e;
+  if (isRateLimit(e)) return new AIError('AI_RATE_LIMITED', 'The AI model is rate limited. Please retry shortly.');
+  return new AIError('AI_UPSTREAM_ERROR', `AI provider error: ${(e as Error)?.message ?? 'unknown'}`.slice(0, 300));
+}
+
+export class GeminiProvider implements AIProvider {
+  private client: GenAIClient;
+
+  constructor(client?: GenAIClient, private timeoutMs = 40_000) {
+    this.client = client ?? (new GoogleGenAI({ apiKey: env.GEMINI_API_KEY }) as unknown as GenAIClient);
+  }
+
+  // ---- public API ----
+
+  async analyzeYear(input: { scopeLabel: string; entries: EntryInput[] }): Promise<YearAnalysis> {
+    const prompt = `Analyze the year for: ${input.scopeLabel}.
+Find Patterns (recurring behaviours/themes), Turning Points (moments the year changed direction) and Blind Spots (things the records suggest but the person does not notice or never mention, e.g. quiet gaps, contradictions between notes and numbers).
+Every insight needs at least one valid evidence reference.
+
+RECORDS:
+${fmtEntries(input.entries)}`;
+    const out = await this.generate('reasoning', prompt, yearAnalysisResponseSchema, yearAnalysisSchema);
+    return { insights: this.cleanInsights(out.insights, input.entries) };
+  }
+
+  async askAndChallenge(input: { scopeLabel: string; message: string; entries: EntryInput[]; insights: InsightInput[] }): Promise<ChatChallenge> {
+    const prompt = `Answer the user's question about their year (${input.scopeLabel}) using only the records. Cite refs in citedRefs. If the records cannot answer, say so in honestyNote instead of guessing.
+If the user challenges or wants to reshape a conclusion, return proposedInsightUpdates: use action "update" with targetInsightId set to the existing insight's number, or "create" with targetInsightId null for a new one. Otherwise return an empty proposedInsightUpdates array. Never propose changes the user did not ask for.
+
+CURRENT INSIGHTS:
+${fmtInsights(input.insights)}
+
+RECORDS:
+${fmtEntries(input.entries)}
+
+USER MESSAGE:
+${input.message}`;
+    const out = await this.generate('fast', prompt, chatChallengeResponseSchema, chatChallengeSchema);
+    const valid = new Set(input.entries.map((e) => e.refCode));
+    const known = new Set(input.insights.map((i) => i.id));
+    return {
+      ...out,
+      citedRefs: out.citedRefs.filter((r) => valid.has(r)),
+      proposedInsightUpdates: this.cleanInsights(out.proposedInsightUpdates, input.entries).map((u) =>
+        u.action === 'update' && !(u.targetInsightId !== null && known.has(u.targetInsightId)) ? { ...u, action: 'create' as const, targetInsightId: null } : u,
+      ),
+    };
+  }
+
+  async generatePlan(input: { scopeLabel: string; insights: InsightInput[] }): Promise<YearAheadPlan> {
+    const prompt = `Create a realistic year-ahead plan for: ${input.scopeLabel}, grounded ONLY in the insights below. Small, achievable habits, one milestone per quarter per focus area, and for each focus area a guardrail against a blind spot. Link each focus area to insights by their exact titles (linkedInsightTitles). Where an insight is thin, plan to gather evidence rather than assume. Honour USER-RESHAPED insights exactly.
+
+INSIGHTS:
+${fmtInsights(input.insights)}`;
+    return this.generate('reasoning', prompt, yearAheadPlanResponseSchema, yearAheadPlanSchema);
+  }
+
+  async generateStory(input: { scopeLabel: string; entries: EntryInput[]; insights: InsightInput[] }): Promise<ShareableStory> {
+    const prompt = `Write a warm, polished, shareable Year-in-Review story for: ${input.scopeLabel}. It will be published on a public link, so use only the material below, be truthful (mention thin evidence modestly rather than overclaiming), and do not add personal details beyond it. 3-5 sections.
+
+INSIGHTS:
+${fmtInsights(input.insights)}
+
+RECORDS:
+${fmtEntries(input.entries)}`;
+    return this.generate('fast', prompt, shareableStoryResponseSchema, shareableStorySchema);
+  }
+
+  // ---- internals ----
+
+  /** Strips hallucinated ref codes; drops insights left with no valid evidence; forces a note on thin insights. */
+  private cleanInsights<T extends { evidenceRefs: string[]; confidence: 'strong' | 'thin'; thinEvidenceNote: string | null }>(items: T[], entries: EntryInput[]): T[] {
+    const valid = new Set(entries.map((e) => e.refCode));
+    return items
+      .map((i) => ({ ...i, evidenceRefs: [...new Set(i.evidenceRefs.filter((r) => valid.has(r)))] }))
+      .filter((i) => i.evidenceRefs.length > 0)
+      .map((i) => (i.confidence === 'thin' && !i.thinEvidenceNote?.trim() ? { ...i, thinEvidenceNote: 'Evidence for this is limited; more records would be needed to be sure.' } : i));
+  }
+
+  /** reasoning calls fall back to AI_MODEL once on 429; every call gets a 40s timeout and one retry on 503 / bad JSON. */
+  private async generate<S extends z.ZodTypeAny>(kind: 'reasoning' | 'fast', prompt: string, responseSchema: Schema, zodSchema: S): Promise<z.infer<S>> {
+    const primary = kind === 'reasoning' ? (env.AI_REASONING_MODEL ?? env.AI_MODEL) : env.AI_MODEL;
+    try {
+      return await this.withRetry(primary, prompt, responseSchema, zodSchema);
+    } catch (e) {
+      if (e instanceof AIError && e.code === 'AI_RATE_LIMITED' && primary !== env.AI_MODEL) {
+        return this.withRetry(env.AI_MODEL, prompt, responseSchema, zodSchema);
+      }
+      throw e;
+    }
+  }
+
+  private async withRetry<S extends z.ZodTypeAny>(model: string, prompt: string, responseSchema: Schema, zodSchema: S): Promise<z.infer<S>> {
+    let last: unknown;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const text = await this.call(model, prompt, responseSchema);
+        return this.parse(text, zodSchema);
+      } catch (e) {
+        last = e;
+        const retryable = (e instanceof AIError && e.code === 'AI_PARSE_ERROR') || transientStatus(e);
+        if (!retryable) break;
+      }
+    }
+    throw toAIError(last);
+  }
+
+  private async call(model: string, prompt: string, responseSchema: Schema): Promise<string> {
+    const ac = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        ac.abort();
+        reject(new AIError('AI_TIMEOUT', `The AI model did not respond within ${this.timeoutMs / 1000}s.`));
+      }, this.timeoutMs);
+    });
+    try {
+      // No tools are attached on purpose: no Google Search grounding, analysis is strictly from user data.
+      const res = await Promise.race([
+        this.client.models.generateContent({
+          model,
+          contents: prompt,
+          config: {
+            systemInstruction: BASE_RULES,
+            responseMimeType: 'application/json',
+            responseSchema,
+            abortSignal: ac.signal,
+          },
+        }),
+        timeout,
+      ]);
+      return res.text ?? '';
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private parse<S extends z.ZodTypeAny>(text: string, zodSchema: S): z.infer<S> {
+    let json: unknown;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      throw new AIError('AI_PARSE_ERROR', 'The AI returned malformed JSON.');
+    }
+    const r = zodSchema.safeParse(json);
+    if (!r.success) throw new AIError('AI_PARSE_ERROR', 'The AI response did not match the expected structure.');
+    return r.data;
+  }
+}

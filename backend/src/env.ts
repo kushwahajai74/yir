@@ -1,0 +1,21 @@
+import 'dotenv/config';
+import { z } from 'zod';
+
+const schema = z.object({
+  PORT: z.coerce.number().int().positive().default(3000),
+  NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  DB_PATH: z.string().min(1).default('./data/app.db'),
+  AI_PROVIDER: z.enum(['gemini']).default('gemini'),
+  AI_MODEL: z.string().min(1),
+  AI_REASONING_MODEL: z.string().min(1).optional(),
+  GEMINI_API_KEY: z.string().min(1),
+});
+
+const parsed = schema.safeParse(process.env);
+if (!parsed.success) {
+  console.error('Invalid environment configuration (see backend/.env.example):');
+  console.error(parsed.error.flatten().fieldErrors);
+  process.exit(1);
+}
+
+export const env = parsed.data;

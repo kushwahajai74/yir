@@ -1,0 +1,11 @@
+{
+  "name": "year-in-review-analyst",
+  "private": true,
+  "workspaces": ["backend"],
+  "scripts": {
+    "dev": "npm run dev -w backend",
+    "build": "npm run build -w backend",
+    "typecheck": "npm run typecheck -w backend",
+    "start": "npm run start -w backend"
+  }
+}

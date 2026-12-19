@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { db } from '../db/sqlite.js';
+import { hashPin } from '../pin.js';
 import { createSource, type SourceType } from '../ingest.js';
 import type { Format } from '../parsers/index.js';
 
@@ -222,7 +223,7 @@ const MEERA: SeedSource[] = [
 
 function addMember(wsId: string, name: string, roleLabel: string, pin: string, sources: SeedSource[]) {
   const id = randomUUID();
-  db.prepare('INSERT INTO members (id, workspace_id, name, role_label, access_pin) VALUES (?, ?, ?, ?, ?)').run(id, wsId, name, roleLabel, pin);
+  db.prepare('INSERT INTO members (id, workspace_id, name, role_label, access_pin) VALUES (?, ?, ?, ?, ?)').run(id, wsId, name, roleLabel, hashPin(pin));
   for (const s of sources) {
     const { sourceId } = createSource({
       wsId, memberId: id, title: s.title, sourceType: s.sourceType, format: s.format, rawText: s.text,

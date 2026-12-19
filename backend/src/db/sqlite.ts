@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
 import { env } from '../env.js';
+import { hashPin, isHashed } from '../pin.js';
 
 fs.mkdirSync(path.dirname(path.resolve(env.DB_PATH)), { recursive: true });
 
@@ -87,6 +88,16 @@ CREATE TABLE IF NOT EXISTS artifacts (
   FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
 );
 `);
+
+/** One-time upgrade for databases made before PINs were hashed: any plain-text PIN is replaced by its hash. Safe to run on every start. */
+export function hashLegacyPins(): number {
+  const legacy = (db.prepare('SELECT id, access_pin FROM members').all() as { id: string; access_pin: string }[]).filter((m) => !isHashed(m.access_pin));
+  const update = db.prepare('UPDATE members SET access_pin = ? WHERE id = ?');
+  db.transaction(() => legacy.forEach((m) => update.run(hashPin(m.access_pin), m.id)))();
+  return legacy.length;
+}
+const migrated = hashLegacyPins();
+if (migrated) console.log(`Hashed ${migrated} plain-text PIN(s)`);
 
 /** Insight row with evidence_refs decoded from its JSON text column. */
 export const parseInsight = <T extends { evidence_refs: string }>(r: T) => ({ ...r, evidence_refs: JSON.parse(r.evidence_refs) as string[] });

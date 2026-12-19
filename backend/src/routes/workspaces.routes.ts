@@ -1,7 +1,8 @@
 import { Router, type Request } from 'express';
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { db, isTeamVisible, parseInsight, teamSharedRefDates, teamSharedRefs } from '../db/sqlite.js';
+import { hashPin, verifyPin } from '../pin.js';
 
 export class HttpError extends Error {
   constructor(public status: number, message: string) {
@@ -34,12 +35,6 @@ type MemberRow = {
 
 const publicMember = ({ access_pin, ...rest }: MemberRow) => rest;
 
-export function samePin(a: string, b: string) {
-  const x = Buffer.from(a);
-  const y = Buffer.from(b);
-  return x.length === y.length && timingSafeEqual(x, y);
-}
-
 /** Loads the member (404 if absent from this workspace) and enforces x-member-pin (403). Reused by later tasks. */
 export function requireMemberPin(req: Request, wsId: string, memberId: string): MemberRow {
   const member = db
@@ -47,7 +42,7 @@ export function requireMemberPin(req: Request, wsId: string, memberId: string): 
     .get(memberId, wsId) as MemberRow | undefined;
   if (!member) throw new HttpError(404, 'Member not found');
   const pin = req.header('x-member-pin');
-  if (!pin || !samePin(pin, member.access_pin)) throw new HttpError(403, 'Invalid or missing x-member-pin');
+  if (!pin || !verifyPin(pin, member.access_pin)) throw new HttpError(403, 'Invalid or missing x-member-pin');
   return member;
 }
 
@@ -75,7 +70,7 @@ workspacesRouter.post('/workspaces', (req, res) => {
   const memberId = randomUUID();
   db.transaction(() => {
     db.prepare('INSERT INTO workspaces (id, name, mode) VALUES (?, ?, ?)').run(wsId, body.name, body.mode);
-    insertMember.run(memberId, wsId, body.member.name, body.member.roleLabel ?? null, body.member.accessPin);
+    insertMember.run(memberId, wsId, body.member.name, body.member.roleLabel ?? null, hashPin(body.member.accessPin));
   })();
   res.status(201).json({ workspace: requireWorkspace(wsId), memberId });
 });
@@ -89,7 +84,7 @@ workspacesRouter.post('/workspaces/:wsId/members', (req, res) => {
   if (count >= MAX_TEAM_MEMBERS) throw new HttpError(400, `Team workspaces are limited to ${MAX_TEAM_MEMBERS} members`);
   const body = memberInput.parse(req.body);
   const id = randomUUID();
-  insertMember.run(id, ws.id, body.name, body.roleLabel ?? null, body.accessPin);
+  insertMember.run(id, ws.id, body.name, body.roleLabel ?? null, hashPin(body.accessPin));
   res.status(201).json(publicMember(db.prepare('SELECT * FROM members WHERE id = ?').get(id) as MemberRow));
 });
 

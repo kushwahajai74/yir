@@ -5,7 +5,8 @@ import { z } from 'zod';
 import { db } from '../db/sqlite.js';
 import { createSource, type SourceType } from '../ingest.js';
 import type { Format } from '../parsers/index.js';
-import { HttpError, requireMemberPin, samePin } from './workspaces.routes.js';
+import { verifyPin } from '../pin.js';
+import { HttpError, requireMemberPin } from './workspaces.routes.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
@@ -140,7 +141,7 @@ sourcesRouter.get('/workspaces/:wsId/entries/:refCode', (req, res) => {
     | undefined;
   if (!row) throw new HttpError(404, 'Entry not found');
   const pin = req.header('x-member-pin');
-  const isOwner = !!pin && samePin(pin, row.access_pin);
+  const isOwner = !!pin && verifyPin(pin, row.access_pin);
   if (!isOwner && (row.is_private || !row.share_with_team)) throw new HttpError(403, 'This entry is not shared');
   const { access_pin, ...entry } = row;
   res.json(entry);

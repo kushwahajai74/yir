@@ -44,6 +44,28 @@ const member = (m: any, pin = m.pin) => api('GET', `/workspaces/${ws}/members/${
 const post = (p: string, json: unknown, pin?: string) => api('POST', `/workspaces/${ws}${p}`, { json, pin });
 const aScope = { scope: 'member', memberId: A.id };
 
+// ---- PIN hashing ----
+{
+  const { db, hashLegacyPins } = await import('../src/db/sqlite.js');
+  const { hashPin, verifyPin } = await import('../src/pin.js');
+  const stored = (db.prepare('SELECT access_pin FROM members').all() as { access_pin: string }[]).map((r) => r.access_pin);
+  ok(stored.length >= 3 && stored.every((p) => p.startsWith('scrypt$') && p.split('$').length === 4), `every stored PIN is a salted scrypt hash (${stored.length} members checked)`);
+  ok(!stored.some((p) => p.includes('1111') || p.includes('2222')), 'no demo PIN appears in the database as plain text');
+  ok(hashPin('1234') !== hashPin('1234'), 'same PIN hashes differently each time (random salt)');
+  ok(verifyPin('1234', hashPin('1234')) && !verifyPin('1235', hashPin('1234')), 'verifyPin accepts the right PIN and rejects a wrong one');
+  ok(!verifyPin('1234', '1234') && !verifyPin('1234', 'scrypt$x') && !verifyPin('1234', '') && !verifyPin('x'.repeat(500), hashPin('1234')), 'plain, malformed or oversized input is refused without throwing');
+  const t0 = performance.now(); const h = hashPin('1234'); verifyPin('1234', h); const ms = (performance.now() - t0) / 2;
+  ok(ms < 250, `one PIN hash/check costs about ${ms.toFixed(0)} ms (fine for 2-3 users)`);
+  // a database created before hashing existed: the plain row is upgraded in place and keeps working
+  db.prepare('INSERT INTO members (id, workspace_id, name, role_label, access_pin) VALUES (?, ?, ?, ?, ?)').run('legacy-member', pers.workspace.id, 'Legacy', null, '7777');
+  ok(hashLegacyPins() === 1 && (db.prepare("SELECT access_pin FROM members WHERE id = 'legacy-member'").get() as any).access_pin.startsWith('scrypt$'), 'a legacy plain-text PIN is migrated to a hash');
+  ok(hashLegacyPins() === 0, 'the migration is idempotent (nothing left to convert)');
+  ok((await api('GET', `/workspaces/${pers.workspace.id}/members/legacy-member`, { pin: '7777' })).status === 200, 'the migrated PIN still unlocks the member');
+  ok((await api('GET', `/workspaces/${pers.workspace.id}/members/legacy-member`, { pin: '7778' })).status === 403, 'a wrong PIN is still refused (403)');
+  const leaked = JSON.stringify((await member(A)).body) + JSON.stringify((await api('GET', `/workspaces/${ws}`)).body);
+  ok(!leaked.includes('scrypt$') && !leaked.includes('access_pin'), 'no API response ever includes the stored hash or the PIN column');
+}
+
 // ---- access control ----
 ok((await post('/analyze', aScope)).status === 403, 'member analyze without PIN -> 403');
 ok((await post('/analyze', aScope, B.pin)).status === 403, "member analyze with B's PIN -> 403");

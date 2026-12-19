@@ -2,6 +2,7 @@ import { Router, type Request } from 'express';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { db, isTeamVisible, parseInsight, teamSharedRefs } from '../db/sqlite.js';
+import { findLeaks, privateOnlyTerms } from '../privacy.js';
 import { getAIProvider, type EntryInput, type InsightInput } from '../services/ai/index.js';
 import { HttpError, requireMemberPin } from './workspaces.routes.js';
 
@@ -61,6 +62,9 @@ type InsightRow = {
   evidence_refs: string[]; confidence: 'strong' | 'thin'; thin_evidence_note: string | null; is_private: number; user_reshaped: number; updated_at: string;
 };
 
+/** Private views are written to the person ("you"); team views name people. */
+const voice = (ctx: Ctx) => (ctx.scope === 'member' ? ('you' as const) : ('names' as const));
+
 const scopeWhere = (ctx: Ctx) =>
   ctx.scope === 'member' ? { sql: "scope = 'member' AND member_id = ?", arg: ctx.memberId } : { sql: "scope = 'team' AND workspace_id = ?", arg: ctx.wsId };
 
@@ -113,7 +117,7 @@ aiRouter.post('/workspaces/:wsId/analyze', async (req, res) => {
   const entries = scopedEntries(ctx, false);
   if (!entries.length) throw new HttpError(400, 'No entries to analyze yet. Add sources first.');
 
-  const out = await getAIProvider().analyzeYear({ scopeLabel: ctx.label, entries });
+  const out = await getAIProvider().analyzeYear({ scopeLabel: ctx.label, entries, addressAs: voice(ctx) });
   if (!out.insights.length) throw new HttpError(502, 'The AI returned no evidence-backed insights. Please try again.');
 
   const w = scopeWhere(ctx);
@@ -136,7 +140,7 @@ aiRouter.post('/workspaces/:wsId/chat', async (req, res) => {
   if (!entries.length) throw new HttpError(400, 'No entries to ask about yet. Add sources first.');
 
   const out = await getAIProvider().askAndChallenge({
-    scopeLabel: ctx.label, message: body.message, entries, insights: activeInsights(ctx).map(toInput),
+    scopeLabel: ctx.label, message: body.message, entries, insights: activeInsights(ctx).map(toInput), addressAs: voice(ctx),
   });
   saveArtifact(ctx, 'chat_turn', { message: body.message, ...out, createdAt: new Date().toISOString() }, false);
   res.json(out);
@@ -205,7 +209,7 @@ aiRouter.post('/workspaces/:wsId/plan', async (req, res) => {
   const ctx = resolve(req, scopeInput.parse(req.body));
   const insights = activeInsights(ctx);
   if (!insights.length) throw new HttpError(400, 'Run the analysis first: there are no insights to plan from.');
-  const plan = await getAIProvider().generatePlan({ scopeLabel: ctx.label, insights: insights.map(toInput) });
+  const plan = await getAIProvider().generatePlan({ scopeLabel: ctx.label, insights: insights.map(toInput), addressAs: voice(ctx) });
   const payload = { ...plan, generatedAt: new Date().toISOString(), reshapedInsightsUsed: insights.filter((i) => i.user_reshaped).length };
   saveArtifact(ctx, 'year_plan', payload, true);
   res.json(payload);
@@ -221,14 +225,18 @@ aiRouter.post('/workspaces/:wsId/story', async (req, res) => {
   if (!allowedEntries.length) throw new HttpError(400, 'No shareable (non-private) entries to build a story from.');
   const allowedRefs = new Set(allowedEntries.map((e) => e.refCode));
 
-  // 2. allowed insights: not private AND every cited ref is allowed (taint check)
+  // 2. allowed insights: not private, every cited ref allowed (taint), and no wording that exists only in hidden entries
+  const universe = db
+    .prepare(`SELECT ref_code, content, is_private FROM source_entries WHERE ${ctx.scope === 'member' ? 'member_id' : 'workspace_id'} = ?`)
+    .all(ctx.scope === 'member' ? ctx.memberId : ctx.wsId) as { ref_code: string; content: string; is_private: number }[];
+  const hidden = universe.filter((e) => !allowedRefs.has(e.ref_code));
+  const terms = privateOnlyTerms(hidden.map((e) => e.content), allowedEntries.map((e) => e.content));
+  const insightText = (i: InsightRow) => `${i.title} ${i.summary} ${i.thin_evidence_note ?? ''}`;
+
   const allInsights = loadInsights(ctx);
-  const allowedInsights = allInsights.filter((i) => !i.is_private && i.evidence_refs.every((r) => allowedRefs.has(r)));
+  const allowedInsights = allInsights.filter((i) => !i.is_private && i.evidence_refs.every((r) => allowedRefs.has(r)) && !findLeaks(insightText(i), terms).length);
 
   // audit numbers for the UI
-  const universe = db
-    .prepare(ctx.scope === 'member' ? 'SELECT is_private FROM source_entries WHERE member_id = ?' : 'SELECT is_private FROM source_entries WHERE workspace_id = ?')
-    .all(ctx.scope === 'member' ? ctx.memberId : ctx.wsId) as { is_private: number }[];
   const privateEntries = universe.filter((e) => e.is_private).length;
   const audit = {
     excludedPrivateEntries: privateEntries,
@@ -236,10 +244,15 @@ aiRouter.post('/workspaces/:wsId/story', async (req, res) => {
     excludedInsights: allInsights.length - allowedInsights.length,
     entriesSent: allowedEntries.length,
     insightsSent: allowedInsights.length,
+    usedInsightIds: allowedInsights.map((i) => i.id), // lets the UI show the owner exactly what wording went into the story
   };
 
-  // 3. only sanitized data ever reaches the model
-  const story = await getAIProvider().generateStory({ scopeLabel: ctx.label, entries: allowedEntries, insights: allowedInsights.map(toInput) });
+  // 3. only sanitized data ever reaches the model; the finished story is scanned too and refused if it uses private-only wording
+  const write = () => getAIProvider().generateStory({ scopeLabel: ctx.label, entries: allowedEntries, insights: allowedInsights.map(toInput) });
+  const leaky = (st: object) => findLeaks(JSON.stringify(st), terms).length > 0;
+  let story = await write();
+  if (leaky(story)) story = await write(); // one retry; the input was already clean, so this is a backstop
+  if (leaky(story)) throw new HttpError(422, 'The generated story reused wording that appears only in private records, so nothing was published. Try again, or mark the related conclusions private.');
 
   // 4. save with a URL-safe token (kept stable when regenerating)
   const token = saveArtifact(ctx, 'share_story', { title: ctx.title, story, audit, generatedAt: new Date().toISOString() }, true);

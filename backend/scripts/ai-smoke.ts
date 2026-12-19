@@ -18,11 +18,11 @@ const reasoning = env.AI_REASONING_MODEL ?? env.AI_MODEL;
 
 type Reply = { text?: string } | { throw: unknown } | 'hang';
 function fake(replies: Reply[]) {
-  const calls: { model: string; config: Record<string, unknown> }[] = [];
+  const calls: { model: string; config: Record<string, unknown>; contents: string }[] = [];
   const client: GenAIClient = {
     models: {
       async generateContent(a) {
-        calls.push({ model: a.model, config: a.config });
+        calls.push({ model: a.model, config: a.config, contents: a.contents });
         const r = replies[Math.min(calls.length - 1, replies.length - 1)];
         if (r === 'hang') return new Promise(() => {});
         if ('throw' in r) throw r.throw;
@@ -86,6 +86,37 @@ const chat = j({
   const { provider, calls } = fake([story]);
   const r = await provider.generateStory({ scopeLabel: 'Test', entries, insights });
   ok(r.headline === 'h' && calls[0].model === env.AI_MODEL, 'generateStory: typed story, AI_MODEL');
+}
+
+{
+  const noisy = j({ headline: 'A year [S1-E1]', subtitle: 's', sections: [{ heading: 'h', narrative: 'Shipped the revamp [S1-E2, S1-E3] in April [S1-E1]. Then ran.' }], keyHighlights: ['Half marathon [S1-E3]'], yearAheadPledge: 'p' });
+  const { provider } = fake([noisy]);
+  const r = await provider.generateStory({ scopeLabel: 'T', entries, insights });
+  ok(r.headline === 'A year' && r.sections[0].narrative === 'Shipped the revamp in April. Then ran.' && r.keyHighlights[0] === 'Half marathon', 'generateStory strips internal reference codes from public text');
+}
+
+{
+  // thin-evidence rule is enforced in code, not just requested in the prompt
+  const { provider, calls } = fake([j({ insights: [
+    { category: 'pattern', title: 'Solid', summary: 's', evidenceRefs: ['S1-E1', 'S1-E2', 'S1-E3'], confidence: 'strong', thinEvidenceNote: null },
+    { category: 'pattern', title: 'Overclaimed', summary: 's', evidenceRefs: ['S1-E1'], confidence: 'strong', thinEvidenceNote: null },
+    { category: 'blind_spot', title: 'Own note kept', summary: 's', evidenceRefs: ['S1-E2', 'S1-E3'], confidence: 'strong', thinEvidenceNote: 'Two notes, one month.' },
+  ] })]);
+  const r = await provider.analyzeYear({ scopeLabel: 'T', entries });
+  const by = (t: string) => r.insights.find((i) => i.title === t)!;
+  ok(by('Solid').confidence === 'strong' && by('Solid').thinEvidenceNote === null, 'three cited records -> stays strong');
+  ok(by('Overclaimed').confidence === 'thin' && /1 record/.test(by('Overclaimed').thinEvidenceNote ?? ''), '"strong" with one cited record is downgraded to thin with a plain note');
+  ok(by('Own note kept').confidence === 'thin' && by('Own note kept').thinEvidenceNote === 'Two notes, one month.', 'downgrade keeps the model\'s own thin note when it gave one');
+  ok(/at least three records from different dates/.test(String(calls[0].config.systemInstruction)), 'system rules state the strong/thin threshold');
+  ok(/as "you"/.test(calls[0].contents) && !/by their names/.test(calls[0].contents), 'default voice: addressed as "you"');
+}
+{
+  const { provider, calls } = fake([analysis]);
+  await provider.analyzeYear({ scopeLabel: 'T', entries, addressAs: 'names' });
+  ok(/by their names/.test(calls[0].contents) && /Never say "the user"/.test(calls[0].contents), 'team voice: refers to people by name');
+  const f2 = fake([story]);
+  await f2.provider.generateStory({ scopeLabel: 'T', entries, insights });
+  ok(/never as "you" or "the user"/.test(f2.calls[0].contents), 'public story prompt forbids "you" / "the user"');
 }
 
 // --- retries & error mapping ---

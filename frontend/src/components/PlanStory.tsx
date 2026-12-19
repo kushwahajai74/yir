@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Check, Copy, ExternalLink, ShieldCheck } from 'lucide-react';
-import { api, parse, type Audit, type Ctx, type Plan, type Story } from '../api';
-import { Button, Panel } from './ui';
+import { api, parse, type Audit, type Ctx, type Insight, type Plan, type Story } from '../api';
+import { Button, Cited, Panel } from './ui';
 
 type StoredStory = { title: string; story: Story; audit: Audit; generatedAt: string };
 
@@ -15,6 +15,13 @@ export default function PlanStory({ c }: { c: Ctx }) {
   const post = (key: string, path: string) => c.run(key, async () => { await api(`/workspaces/${c.wsId}/${path}`, { method: 'POST', body: c.scopeBody, pin: c.pin }); await c.reload(); });
   const link = storyA?.share_token ? `${location.origin}/share/${storyA.share_token}` : null;
   const reshaped = c.insights.filter((i) => i.user_reshaped).length;
+  const used = (stored?.audit.usedInsightIds ?? []).map((id) => c.insights.find((i) => i.id === id)).filter((i): i is Insight => !!i);
+  // marking a conclusion private and rewriting the story is one action: the owner decides what wording goes public
+  const leaveOut = (i: Insight) => c.run('story', async () => {
+    await api(`/workspaces/${c.wsId}/insights/${i.id}`, { method: 'PATCH', body: { isPrivate: true }, pin: c.pin });
+    await api(`/workspaces/${c.wsId}/story`, { method: 'POST', body: c.scopeBody, pin: c.pin });
+    await c.reload();
+  });
 
   return (
     <div className="grid gap-12 lg:grid-cols-2 lg:gap-16">
@@ -68,6 +75,24 @@ export default function PlanStory({ c }: { c: Ctx }) {
                 <p className="text-pencil">Sent to the AI: {stored.audit.entriesSent} entries and {stored.audit.insightsSent} insights.</p>
               </div>
             </div>
+
+            {used.length > 0 && (
+              <section aria-labelledby="used-h" className="rounded-lg bg-surface p-4 text-sm">
+                <h3 id="used-h" className="font-semibold">Conclusions used in this story</h3>
+                <p className="mt-1 text-pencil">The AI worded these. A conclusion can echo a private detail in different words, so read them. If one gives something away, mark it private and the story is rewritten without it.</p>
+                <ul className="mt-2 divide-y divide-rule">
+                  {used.map((i) => (
+                    <li key={i.id} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 py-2">
+                      <details className="min-w-0 flex-1 basis-64">
+                        <summary className="cursor-pointer font-semibold">{i.title}</summary>
+                        <p className="read mt-1 text-base"><Cited text={i.summary} onCite={c.onCite} /></p>
+                      </details>
+                      <Button variant="secondary" className="min-h-9 px-3" busy={c.busy === 'story'} onClick={() => leaveOut(i)}>Mark private and rewrite</Button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
 
             {link && (
               <div className="flex flex-wrap items-center gap-2">

@@ -3,7 +3,7 @@ import { AIError } from '../src/services/ai/index.js';
 import type { AIProvider as P, EntryInput as E } from '../src/services/ai/index.js';
 
 export const rec = { analyze: [] as any[], chat: [] as any[], plan: [] as any[], story: [] as any[] };
-export const flags: { failWith: InstanceType<typeof AIError> | null; emptyAnalysis: boolean } = { failWith: null, emptyAnalysis: false };
+export const flags: { failWith: InstanceType<typeof AIError> | null; emptyAnalysis: boolean; leakInStory: boolean } = { failWith: null, emptyAnalysis: false, leakInStory: false };
 export const fake: P = {
   async analyzeYear(input) {
     rec.analyze.push(input);
@@ -45,7 +45,7 @@ export const fake: P = {
     if (flags.failWith) throw flags.failWith;
     return {
       headline: 'A year of building, and learning to share the load', subtitle: 'What the notes, numbers and calendar say about the year behind, and the one thing to change in the year ahead.', keyHighlights: input.insights.map((i) => i.title), yearAheadPledge: 'Keep the ambition, hand more off, and protect the recovery time.',
-      sections: [{ heading: 'The shape of the year', narrative: `The year started with clear goals and a lot of momentum. Looking across ${input.entries.length} records, the strongest thread is a habit of taking things on, and doing them well.` }, { heading: 'Where it got hard', narrative: 'There was a stretch where the pace caught up. The records show the workload climbing before it shows up in the notes, which is worth noticing for next time.' }, { heading: 'What comes next', narrative: 'The plan for next year keeps what worked, and adds small habits to share the load and catch strain early.' }],
+      sections: [{ heading: 'The shape of the year', narrative: `${flags.leakInStory ? 'After the surgery things slowed down. ' : ''}The year started with clear goals and a lot of momentum. Looking across ${input.entries.length} records, the strongest thread is a habit of taking things on, and doing them well.` }, { heading: 'Where it got hard', narrative: 'There was a stretch where the pace caught up. The records show the workload climbing before it shows up in the notes, which is worth noticing for next time.' }, { heading: 'What comes next', narrative: 'The plan for next year keeps what worked, and adds small habits to share the load and catch strain early.' }],
     };
   },
 };

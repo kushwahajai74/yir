@@ -7,12 +7,24 @@ process.env.DB_PATH = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'yir-e2e-'
 const { app } = await import('../src/app.js');
 const { setAIProvider, AIError } = await import('../src/services/ai/index.js');
 const { fake, rec, flags } = await import('./fake-provider.js');
+const { privateOnlyTerms, findLeaks } = await import('../src/privacy.js');
 type E = import('../src/services/ai/index.js').EntryInput;
 
 let failed = 0;
 const ok = (c: unknown, label: string) => { console.log(`${c ? 'PASS' : 'FAIL'}  ${label}`); if (!c) failed++; };
 
 setAIProvider(fake);
+
+// ---- privacy guard (pure function) ----
+{
+  const terms = privateOnlyTerms(['PRIVATE_MEDICAL_LEAVE_OCT: starting two weeks of medical leave on the 12th for a surgery.', 'Annual bonus landed at 12% of base.'], ['Back from leave. Energy is low but the migration kept moving.']);
+  ok(findLeaks("while the user was on medical leave", terms).includes('medical leave'), 'guard: paraphrase "medical leave" detected');
+  ok(findLeaks('After the surgery things slowed down', terms).includes('surgery'), 'guard: sensitive word that exists only in private text detected');
+  ok(findLeaks('the annual bonuses were smaller', terms).length > 0 && findLeaks('a bonus this year', terms).includes('bonus'), 'guard: plural and singular forms both detected');
+  ok(findLeaks('Back from leave, energy was low and the migration kept moving', terms).length === 0, 'guard: wording that is also public is NOT flagged');
+  ok(findLeaks('She mentored a junior engineer and led the payments migration', terms).length === 0, 'guard: ordinary story text is clean');
+  ok(privateOnlyTerms(['surgery planned'], ['surgery was discussed publicly']).size === 0 || !privateOnlyTerms(['surgery planned'], ['surgery was discussed publicly']).has('surgery'), 'guard: a sensitive word that is also public is not treated as private-only');
+}
 
 const server = app.listen(0);
 const BASE = `http://localhost:${(server.address() as any).port}/api`;
@@ -97,6 +109,7 @@ ok(storyIn.entries.length > 0 && !storyIn.entries.some((e: E) => leaks(e.content
 ok(!JSON.stringify(storyIn).includes('PRIVATE_MEDICAL_LEAVE_OCT') && !JSON.stringify(storyIn).includes('PRIVATE_SALARY_BONUS'), 'canaries absent from everything sent to generateStory');
 ok(!storyIn.insights.some((i: any) => i.title === 'Hidden strain'), 'insight citing a private entry (taint) excluded from story input');
 ok(s.body.audit.excludedPrivateEntries === 3 && s.body.audit.excludedInsights >= 1, `audit: excluded ${s.body.audit.excludedPrivateEntries} private entries, ${s.body.audit.excludedInsights} insights`);
+ok(JSON.stringify(s.body.audit.usedInsightIds) === JSON.stringify(storyIn.insights.map((i: any) => i.id)) && s.body.audit.usedInsightIds.length > 0, 'audit lists exactly the conclusions that went into the story (for owner review)');
 const pub = await api('GET', `/share/${s.body.shareToken}`);
 ok(pub.status === 200 && !leaks(pub.text) && !pub.text.includes('Hidden strain') && !pub.text.includes('audit'), 'public /share JSON: no canaries, no tainted insight, no audit counts');
 ok(pub.body.title === "Aarav's Year in Review" && pub.body.story.headline.length > 0, 'public share returns story + title');
@@ -124,6 +137,28 @@ if (priv) {
   ok(tog.body.is_private === 1 && tog.body.user_reshaped === before, 'private toggle on insight does not count as a reshape');
   await post('/story', aScope, A.pin);
   ok(!rec.story.at(-1).insights.some((i: any) => i.id === priv.id), 'insight marked private excluded from story input');
+}
+
+// ---- paraphrase leak: conclusion cites only PUBLIC records but its wording comes from a private one ----
+{
+  const publicRef = rec.story.at(-1).entries[0].refCode;
+  const bad = await post('/insights', { ...aScope, category: 'pattern', title: 'Wording leak check', summary: 'Mentoring Isha paid off while out on medical leave.', confidence: 'strong', evidenceRefs: [publicRef] }, A.pin);
+  ok(bad.status === 201, 'setup: a conclusion that cites only a public ref but says "medical leave"');
+  const before = rec.story.length;
+  const s5 = await post('/story', aScope, A.pin);
+  ok(s5.status === 200 && !rec.story.at(-1).insights.some((i: any) => i.title === 'Wording leak check'), 'story input excludes a conclusion whose wording exists only in private records');
+  ok(!JSON.stringify(rec.story.at(-1)).includes('medical leave'), 'the phrase "medical leave" is absent from everything sent to generateStory');
+  ok(s5.body.audit.excludedInsights >= 1, 'audit counts the wording-excluded conclusion');
+
+  // fail closed: even if the model itself reuses private-only wording, nothing is published
+  const tokenBefore = s5.body.shareToken;
+  const pubBefore = (await api('GET', `/share/${tokenBefore}`)).text;
+  flags.leakInStory = true;
+  const s6 = await post('/story', aScope, A.pin);
+  flags.leakInStory = false;
+  ok(s6.status === 422 && !JSON.stringify(s6.body).includes('surgery'), 'story whose text reuses private-only wording is refused (422) without echoing the phrase');
+  ok(rec.story.length - before === 3, 'the refused story was retried once before giving up');
+  ok((await api('GET', `/share/${tokenBefore}`)).text === pubBefore, 'the previously published story is left untouched');
 }
 
 // ---- team story + team views ----

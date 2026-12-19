@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Lock, Pencil, Sparkles } from 'lucide-react';
 import { api, type Cat, type Ctx, type Insight } from '../api';
-import { Button, cx, Cited, Field, Flag, inputCls, Ref } from './ui';
+import { Button, cx, Cited, Field, Flag, inputCls, RefList } from './ui';
 import YearStrip from './YearStrip';
 
 const CATS: [Cat, string, string][] = [
@@ -87,7 +87,7 @@ function InsightEntry({ i, c }: { i: Insight; c: Ctx }) {
       {thin && i.thin_evidence_note && <p className="mt-2 max-w-[64ch] border-l-2 border-dashed border-pencil pl-3 text-sm text-pencil"><b className="text-ink">What's missing:</b> {i.thin_evidence_note}</p>}
       <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
         <YearStrip dates={i.evidence_refs.map((r) => c.refDates[r] ?? null)} />
-        <span className="flex flex-wrap items-center gap-1.5">{i.evidence_refs.map((r) => <Ref key={r} code={r} onCite={c.onCite} />)}</span>
+        <RefList refs={i.evidence_refs} onCite={c.onCite} />
         <span className="ml-auto flex gap-1">
           <Button variant="ghost" className="min-h-9 px-2" onClick={() => setEdit(true)}><Pencil className="size-3.5" aria-hidden />Edit or reshape</Button>
           <Button variant="ghost" className="min-h-9 px-2" aria-pressed={!!i.is_private} onClick={() => patch({ isPrivate: !i.is_private })}><Lock className="size-3.5" aria-hidden />{i.is_private ? 'Make shareable' : 'Mark private'}</Button>

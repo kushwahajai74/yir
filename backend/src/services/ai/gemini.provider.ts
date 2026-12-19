@@ -10,7 +10,7 @@ import {
   yearAnalysisResponseSchema, yearAnalysisSchema,
   type ChatChallenge, type ShareableStory, type YearAheadPlan, type YearAnalysis,
 } from './schemas.js';
-import { AIError, type AIProvider, type EntryInput, type InsightInput } from './types.js';
+import { AIError, type AddressAs, type AIProvider, type EntryInput, type InsightInput } from './types.js';
 
 /** The only part of the SDK this file uses; lets tests inject a fake. */
 export type GenAIClient = {
@@ -25,9 +25,14 @@ export type GenAIClient = {
 
 const BASE_RULES = `You are the Year-in-Review Analyst. Work ONLY from the records provided below; never use outside knowledge and never invent facts.
 Each record has a reference code like [S1-E4]. Cite evidence using those exact codes, copied verbatim. Never invent a code.
-Be honest: when evidence is sparse, ambiguous or only suggestive, set confidence to "thin" and explain in thinEvidenceNote what data is missing. Do not overclaim.
+Be honest about evidence. Use confidence "strong" only when at least three records from different dates support the conclusion. If a theme appears in only one or two records, or is only hinted at, it can still be worth raising: mark it "thin" and say in thinEvidenceNote what is missing. Never invent a theme just to have a thin one, and do not overclaim.
 Insights the user has reshaped are authoritative: never contradict them.
 Records tagged [PRIVATE] belong to the user alone. You may use them to understand the person, but never quote or reveal their contents in any title, summary or answer text unless you also cite them in evidenceRefs/citedRefs. Never let a conclusion rest on a [PRIVATE] record without citing it.`;
+
+const VOICE: Record<AddressAs, string> = {
+  you: 'Write to the person directly, as "you". Never say "the user".',
+  names: 'Refer to people by their names. Never say "the user".',
+};
 
 const fmtEntries = (entries: EntryInput[]) =>
   entries.map((e) => `${e.isPrivate ? '[PRIVATE] ' : ''}${e.memberName ? `[Member: ${e.memberName}] ` : ''}[${e.refCode}]${e.date ? ` (${e.date})` : ''} ${e.content}`).join('\n');
@@ -74,10 +79,12 @@ export class GeminiProvider implements AIProvider {
 
   // ---- public API ----
 
-  async analyzeYear(input: { scopeLabel: string; entries: EntryInput[] }): Promise<YearAnalysis> {
+  async analyzeYear(input: { scopeLabel: string; entries: EntryInput[]; addressAs?: AddressAs }): Promise<YearAnalysis> {
     const prompt = `Analyze the year for: ${input.scopeLabel}.
 Find Patterns (recurring behaviours/themes), Turning Points (moments the year changed direction) and Blind Spots (things the records suggest but the person does not notice or never mention, e.g. quiet gaps, contradictions between notes and numbers).
 Every insight needs at least one valid evidence reference.
+If the records genuinely contain themes that are sparse (mentioned once or twice, or only hinted at), include one or two of them as "thin" conclusions so the person can see where the evidence runs out.
+${VOICE[input.addressAs ?? 'you']}
 
 RECORDS:
 ${fmtEntries(input.entries)}`;
@@ -87,9 +94,10 @@ ${fmtEntries(input.entries)}`;
     return { insights: kept };
   }
 
-  async askAndChallenge(input: { scopeLabel: string; message: string; entries: EntryInput[]; insights: InsightInput[] }): Promise<ChatChallenge> {
+  async askAndChallenge(input: { scopeLabel: string; message: string; entries: EntryInput[]; insights: InsightInput[]; addressAs?: AddressAs }): Promise<ChatChallenge> {
     const prompt = `Answer the user's question about their year (${input.scopeLabel}) using only the records. Cite refs in citedRefs. If the records cannot answer, say so in honestyNote instead of guessing.
 If the user challenges or wants to reshape a conclusion, return proposedInsightUpdates: use action "update" with targetInsightId set to the existing insight's number, or "create" with targetInsightId null for a new one. Otherwise return an empty proposedInsightUpdates array. Never propose changes the user did not ask for.
+${VOICE[input.addressAs ?? 'you']}
 
 CURRENT INSIGHTS:
 ${fmtInsights(input.insights)}
@@ -111,8 +119,9 @@ ${input.message}`;
     };
   }
 
-  async generatePlan(input: { scopeLabel: string; insights: InsightInput[] }): Promise<YearAheadPlan> {
+  async generatePlan(input: { scopeLabel: string; insights: InsightInput[]; addressAs?: AddressAs }): Promise<YearAheadPlan> {
     const prompt = `Create a realistic year-ahead plan for: ${input.scopeLabel}, grounded ONLY in the insights below. Small, achievable habits, one milestone per quarter per focus area, and for each focus area a guardrail against a blind spot. Link each focus area to insights by their exact titles (linkedInsightTitles). Where an insight is thin, plan to gather evidence rather than assume. Honour USER-RESHAPED insights exactly.
+${VOICE[input.addressAs ?? 'you']}
 
 INSIGHTS:
 ${fmtInsights(input.insights)}`;
@@ -120,14 +129,21 @@ ${fmtInsights(input.insights)}`;
   }
 
   async generateStory(input: { scopeLabel: string; entries: EntryInput[]; insights: InsightInput[] }): Promise<ShareableStory> {
-    const prompt = `Write a warm, polished, shareable Year-in-Review story for: ${input.scopeLabel}. It will be published on a public link, so use only the material below, be truthful (mention thin evidence modestly rather than overclaiming), and do not add personal details beyond it. 3-5 sections.
+    const prompt = `Write a warm, polished, shareable Year-in-Review story for: ${input.scopeLabel}. It will be published on a public link, so use only the material below, be truthful (mention thin evidence modestly rather than overclaiming), and do not add personal details beyond it. Do not put reference codes like [S1-E4] in the text. The conclusions below may be written as "you"; in the story always refer to the person by name, never as "you" or "the user", because strangers will read it. 3-5 sections.
 
 INSIGHTS:
 ${fmtInsights(input.insights)}
 
 RECORDS:
 ${fmtEntries(input.entries)}`;
-    return this.generate('fast', prompt, shareableStoryResponseSchema, shareableStorySchema);
+    const story = await this.generate('fast', prompt, shareableStoryResponseSchema, shareableStorySchema);
+    // codes mean nothing to a public reader (and the model sometimes echoes them anyway)
+    const clean = (t: string) => t.replace(/\s*\[\s*S\d+-E\d+(?:\s*,\s*S\d+-E\d+)*\s*\]/g, '').replace(/\s+([.,;:])/g, '$1');
+    return {
+      headline: clean(story.headline), subtitle: clean(story.subtitle), yearAheadPledge: clean(story.yearAheadPledge),
+      keyHighlights: story.keyHighlights.map(clean),
+      sections: story.sections.map((x) => ({ heading: clean(x.heading), narrative: clean(x.narrative) })),
+    };
   }
 
   // ---- internals ----
@@ -143,6 +159,8 @@ ${fmtEntries(input.entries)}`;
     return items
       .map((i) => ({ ...i, evidenceRefs: this.refs(i.evidenceRefs, valid) }))
       .filter((i) => i.evidenceRefs.length > 0)
+      // "strong" needs at least three cited records; fewer means thin, whatever the model said
+      .map((i) => (i.confidence === 'strong' && i.evidenceRefs.length < 3 ? { ...i, confidence: 'thin' as const, thinEvidenceNote: i.thinEvidenceNote?.trim() || `Only ${i.evidenceRefs.length} record${i.evidenceRefs.length === 1 ? '' : 's'} support this, so treat it as a hunch until there is more.` } : i))
       .map((i) => (i.confidence === 'thin' && !i.thinEvidenceNote?.trim() ? { ...i, thinEvidenceNote: 'Evidence for this is limited; more records would be needed to be sure.' } : i));
   }
 

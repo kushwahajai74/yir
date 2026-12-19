@@ -1,5 +1,5 @@
 import { AlertTriangle, CircleDashed, Loader2, Lock, Pencil, X } from 'lucide-react';
-import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import type { UiError } from '../api';
 
 export const cx = (...a: (string | false | null | undefined)[]) => a.filter(Boolean).join(' ');
@@ -35,7 +35,22 @@ export const Ref = ({ code, onCite }: { code: string; onCite: (c: string) => voi
     {code}
   </button>
 );
-export const StaticRef = ({ code }: { code: string }) => <span className="whitespace-nowrap rounded-sm bg-marker/70 px-1 font-mono text-[0.78em]">{code}</span>;
+/** A row of citations that shows the first few and folds the rest behind "+N more". */
+export function RefList({ refs, onCite, limit = 6 }: { refs: string[]; onCite: (c: string) => void; limit?: number }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? refs : refs.slice(0, limit);
+  return (
+    <span className="flex flex-wrap items-center gap-1.5">
+      {shown.map((r) => <Ref key={r} code={r} onCite={onCite} />)}
+      {refs.length > limit && (
+        <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="rounded-sm px-1 text-xs font-semibold text-action underline underline-offset-2 hover:text-action-hover">
+          {all ? 'Show fewer' : `+${refs.length - limit} more`}
+        </button>
+      )}
+    </span>
+  );
+}
+export const StaticRef = ({ code }: { code: string }) => <span className="whitespace-nowrap rounded-sm bg-marker/70 px-1 font-mono text-[0.78em] text-ink">{code}</span>;
 
 /** Text with [S1-E4]-style codes turned into clickable citations. */
 export function Cited({ text, onCite }: { text: string; onCite: (c: string) => void }) {

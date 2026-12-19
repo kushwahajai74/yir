@@ -19,7 +19,7 @@ export type Plan = {
   focusAreas: { title: string; linkedInsightTitles: string[]; whyItMatters: string; realisticHabits: string[]; quarterlyMilestones: { quarter: string; milestone: string }[]; blindSpotGuardrail: string }[];
 };
 export type Story = { headline: string; subtitle: string; sections: { heading: string; narrative: string }[]; keyHighlights: string[]; yearAheadPledge: string };
-export type Audit = { excludedPrivateEntries: number; excludedUnsharedEntries: number; excludedInsights: number; entriesSent: number; insightsSent: number };
+export type Audit = { excludedPrivateEntries: number; excludedUnsharedEntries: number; excludedInsights: number; entriesSent: number; insightsSent: number; usedInsightIds?: number[] };
 export type Overview = { workspace: WorkspaceMeta; members: MemberInfo[]; insights: Insight[]; artifacts: Artifact[]; refDates: Record<string, string | null> };
 export type MemberData = {
   member: { id: string; name: string; role_label: string | null }; sources: Source[]; entries: Entry[]; insights: Insight[]; artifacts: Artifact[];

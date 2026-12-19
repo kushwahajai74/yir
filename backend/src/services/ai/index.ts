@@ -23,5 +23,5 @@ function createProvider(): AIProvider {
 }
 
 export { AIError } from './types.js';
-export type { AIErrorCode, AIProvider, EntryInput, InsightInput } from './types.js';
+export type { AddressAs, AIErrorCode, AIProvider, EntryInput, InsightInput } from './types.js';
 export type { ChatChallenge, ShareableStory, YearAheadPlan, YearAnalysis } from './schemas.js';

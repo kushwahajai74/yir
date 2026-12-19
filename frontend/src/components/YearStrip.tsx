@@ -4,7 +4,7 @@ const W = STEP * 12;
 const H = 30;
 
 /** Where in the year a conclusion's evidence sits. Broad evidence spreads across months; thin evidence is one lonely mark. */
-export default function YearStrip({ dates, animate }: { dates: (string | null)[]; animate?: boolean }) {
+export default function YearStrip({ dates, animate, dark }: { dates: (string | null)[]; animate?: boolean; dark?: boolean }) {
   const counts = Array<number>(12).fill(0);
   let undated = 0;
   for (const d of dates) {
@@ -20,7 +20,7 @@ export default function YearStrip({ dates, animate }: { dates: (string | null)[]
   let idx = 0;
   return (
     <span className="inline-flex items-center gap-2.5">
-      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden className="shrink-0 text-ink">
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden className="shrink-0">
         <line x1="0" y1={H - 1} x2={W} y2={H - 1} stroke="currentColor" strokeOpacity="0.35" />
         {MONTHS.map((_, i) => <line key={i} x1={i * STEP + STEP / 2} y1={H - 1} x2={i * STEP + STEP / 2} y2={H - 4} stroke="currentColor" strokeOpacity="0.35" />)}
         {counts.map((c, i) =>
@@ -29,7 +29,7 @@ export default function YearStrip({ dates, animate }: { dates: (string | null)[]
           )),
         )}
       </svg>
-      <span className="text-xs text-pencil">{label}</span>
+      <span className={dark ? 'text-xs text-white/60' : 'text-xs text-pencil'}>{label}</span>
       <span className="sr-only">{used.length ? `: ${used.join(', ')}` : ''}{undated && used.length ? `, plus ${undated} undated` : ''}</span>
     </span>
   );

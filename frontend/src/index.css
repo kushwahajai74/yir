@@ -47,3 +47,20 @@ h1, h2, h3, h4 { text-wrap: balance; letter-spacing: -0.012em; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---- landing page motion (all of it stops under prefers-reduced-motion) ---- */
+@keyframes dot-in { from { opacity: 0; transform: translateY(40px) scale(0.5); } to { opacity: 1; transform: none; } }
+@keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+.hero-dot { transform-box: fill-box; transform-origin: center; animation: dot-in 1s cubic-bezier(0.2, 0.7, 0.2, 1) both; animation-delay: var(--d); }
+.hero-dot.hot { animation: dot-in 1s cubic-bezier(0.2, 0.7, 0.2, 1) both, breathe 5s ease-in-out infinite; animation-delay: var(--d), calc(var(--d) + 1.6s); }
+
+@keyframes rise-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+.enter { animation: rise-in 0.9s ease-out both; animation-delay: var(--d, 0s); }
+
+.reveal { opacity: 0; transform: translateY(14px); transition: opacity 0.7s ease, transform 0.7s ease; transition-delay: var(--d, 0s); }
+.reveal.in { opacity: 1; transform: none; }
+.reveal:not(.in) .strip-dot { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) { .reveal { opacity: 1; transform: none; } }
+
+.start-pill { transition: transform 0.25s ease, box-shadow 0.25s ease; }
+.start-pill:hover { transform: translateY(-2px); box-shadow: 0 10px 30px -10px rgba(255, 255, 255, 0.45); }

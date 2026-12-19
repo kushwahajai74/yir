@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Send } from 'lucide-react';
 import { api, parse, type ChatOut, type Ctx, type Proposal } from '../api';
-import { Button, cx, Cited, Flag, Ref } from './ui';
+import { Button, cx, Cited, Flag, RefList } from './ui';
 
 type Turn = { message: string; answer: string; citedRefs: string[]; honestyNote: string | null; proposals: Proposal[] };
 const CHIPS = ['Which months drained me most, and why?', 'Where is the evidence thinnest?', 'What am I not noticing about my year?', "I disagree with the biggest blind spot. Can you reshape it?"];
@@ -63,7 +63,7 @@ export default function Chat({ c }: { c: Ctx }) {
               <h3 className="font-semibold">{t.message}</h3>
               <p className="read mt-1 whitespace-pre-line"><Cited text={t.answer} onCite={c.onCite} /></p>
               {t.honestyNote && <p className="mt-2 max-w-[64ch] border-l-2 border-dashed border-pencil pl-3 text-sm text-pencil"><b className="text-ink">Worth knowing:</b> {t.honestyNote}</p>}
-              {t.citedRefs.length > 0 && <p className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-pencil">Cited {t.citedRefs.map((r) => <Ref key={r} code={r} onCite={c.onCite} />)}</p>}
+              {t.citedRefs.length > 0 && <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-pencil">Cited <RefList refs={t.citedRefs} onCite={c.onCite} /></div>}
               {t.proposals.map((p, pi) => {
                 const key = `${ti}-${pi}`;
                 return (

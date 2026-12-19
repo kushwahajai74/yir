@@ -22,9 +22,12 @@ export type InsightInput = {
   userReshaped: boolean;
 };
 
+/** 'you' = private views (written to the person); 'names' = team views (refer to people by name). The public story always uses names. */
+export type AddressAs = 'you' | 'names';
+
 export interface AIProvider {
-  analyzeYear(input: { scopeLabel: string; entries: EntryInput[] }): Promise<YearAnalysis>;
-  askAndChallenge(input: { scopeLabel: string; message: string; entries: EntryInput[]; insights: InsightInput[] }): Promise<ChatChallenge>;
-  generatePlan(input: { scopeLabel: string; insights: InsightInput[] }): Promise<YearAheadPlan>;
+  analyzeYear(input: { scopeLabel: string; entries: EntryInput[]; addressAs?: AddressAs }): Promise<YearAnalysis>;
+  askAndChallenge(input: { scopeLabel: string; message: string; entries: EntryInput[]; insights: InsightInput[]; addressAs?: AddressAs }): Promise<ChatChallenge>;
+  generatePlan(input: { scopeLabel: string; insights: InsightInput[]; addressAs?: AddressAs }): Promise<YearAheadPlan>;
   generateStory(input: { scopeLabel: string; entries: EntryInput[]; insights: InsightInput[] }): Promise<ShareableStory>;
 }
